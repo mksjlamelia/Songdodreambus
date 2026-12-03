@@ -97,7 +97,7 @@ begin
     raise exception 'TOO_MANY_TRIES: 비밀번호를 여러 번 틀렸습니다. 10분 뒤에 다시 시도해 주세요.';
   end if;
 
-  select (pin_hash = extensions.crypt(coalesce(p_pin, ''), pin_hash)) into v_ok
+  select (pin_hash = crypt(coalesce(p_pin, ''), pin_hash)) into v_ok
     from public.bus_admin where id = 'main';
 
   insert into public.bus_auth_attempts (ok) values (coalesce(v_ok, false));
@@ -323,7 +323,7 @@ begin
   end if;
 
   update public.bus_admin
-     set pin_hash = extensions.crypt(p_new_pin, extensions.gen_salt('bf', 10)),
+     set pin_hash = crypt(p_new_pin, gen_salt('bf', 10)),
          updated_at = now()
    where id = 'main';
 
@@ -347,9 +347,13 @@ on conflict (id) do nothing;
 
 -- 관리자 비밀번호: 아래 '123456' 을 원하는 번호로 바꿔 실행하세요.
 -- (이미 만들어져 있으면 바뀌지 않습니다. 앱 관리자 화면에서도 변경할 수 있습니다.)
-insert into public.bus_admin (id, pin_hash)
-values ('main', extensions.crypt('123456', extensions.gen_salt('bf', 10)))
-on conflict (id) do nothing;
+do $$
+begin
+  set local search_path = public, extensions;
+  insert into public.bus_admin (id, pin_hash)
+  values ('main', crypt('123456', gen_salt('bf', 10)))
+  on conflict (id) do nothing;
+end $$;
 
 -- =========================================================================
 -- 7. 설치 확인 (직접 실행해 보세요)

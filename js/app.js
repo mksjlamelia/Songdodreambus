@@ -316,7 +316,9 @@
       btn.textContent = '조회하기';
       console.error('[bus] 조회 실패', err);
       var m = '조회 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
-      if (err && (err.status === 404 || /function|schema cache|not find/i.test(err.message || ''))) {
+      if (err && err.status === 401) {
+        m = '지금은 명단 조회를 할 수 없어요. 담임선생님께 알려 주세요.';
+      } else if (err && (err.status === 404 || /function|schema cache|not find/i.test(err.message || ''))) {
         m = '아직 명단 연결(Supabase SQL)이 완료되지 않았어요. 선생님께 알려 주세요.';
       }
       showFormMsg(m, 'err');
