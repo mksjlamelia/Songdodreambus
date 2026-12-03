@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1B3E6F">
+<meta name="format-detection" content="telephone=no">
+<title>통학차량 노선 조회 | 인천송도꿈유아학교</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- 미리보기(데모) 안내 -->
+<div id="demo-bar" class="demo-bar" hidden>
+  <span>미리보기 모드 · 샘플 데이터로 보입니다</span>
+  <button id="demo-fill" type="button">예시로 확인</button>
+</div>
+
+<main class="app">
+
+  <header class="hero">
+    <div class="hero-top">
+      <span class="hero-school">인천송도꿈유아학교</span>
+      <button id="admin-open" class="hero-gear" type="button" aria-label="관리자 화면">⚙</button>
+    </div>
+    <h1 class="hero-title">통학차량 노선 조회</h1>
+    <p class="hero-sub">아이 이름과 생년월일을 입력하면<br>등원·하원 차량과 정류장을 바로 확인할 수 있어요.</p>
+  </header>
+
+  <!-- 조회 -->
+  <section class="card lookup" aria-labelledby="lookup-title">
+    <h2 id="lookup-title" class="sr-only">유아 정보 조회</h2>
+    <form id="lookup-form" novalidate>
+      <label class="field">
+        <span class="field-label">유아 이름</span>
+        <input id="in-name" class="input" type="text" name="name" autocomplete="name"
+               placeholder="이름을 입력해 주세요" enterkeyhint="next">
+      </label>
+      <label class="field">
+        <span class="field-label">생년월일 6자리</span>
+        <input id="in-birth" class="input" type="text" name="birth" inputmode="numeric"
+               maxlength="6" pattern="[0-9]*" autocomplete="off"
+               placeholder="예) 220514" enterkeyhint="search">
+      </label>
+      <p id="form-msg" class="msg" role="alert" hidden></p>
+      <button id="lookup-btn" class="btn btn-primary btn-block" type="submit">조회하기</button>
+    </form>
+  </section>
+
+  <!-- 결과 -->
+  <section id="result" class="result" hidden aria-live="polite"></section>
+
+  <footer class="foot">
+    <p>인천송도꿈유아학교 · 2026학년도 통학차량 안내</p>
+    <p class="foot-dim">노선은 2026.12.2.자 기준입니다. 문의는 담임선생님이나 원으로 연락해 주세요.</p>
+  </footer>
+</main>
+
+<!-- 정류장 사진 크게 보기 -->
+<div id="photo-modal" class="photo-modal" hidden>
+  <button id="photo-close" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
+  <img id="photo-img" class="photo-img" alt="">
+  <p id="photo-cap" class="photo-cap"></p>
+</div>
+
+<!-- 관리자 -->
+<div id="admin" class="sheet" hidden>
+  <div class="sheet-backdrop" data-close="1"></div>
+  <div class="sheet-panel" role="dialog" aria-modal="true" aria-label="관리자 화면">
+    <div class="sheet-head">
+      <strong>관리자</strong>
+      <button class="icon-btn" type="button" data-close="1" aria-label="닫기">✕</button>
+    </div>
+
+    <!-- 로그인 -->
+    <div id="admin-login" class="sheet-body">
+      <p class="hint">선생님용 화면입니다. 관리자 비밀번호를 입력해 주세요.</p>
+      <input id="admin-pin" class="input" type="password" inputmode="numeric" maxlength="12"
+             autocomplete="current-password" placeholder="비밀번호">
+      <p id="admin-pin-msg" class="msg err" hidden></p>
+      <button id="admin-login-btn" class="btn btn-primary btn-block" type="button">들어가기</button>
+    </div>
+
+    <!-- 관리자 본문 -->
+    <div id="admin-app" class="sheet-body" hidden>
+      <div class="tabs" role="tablist">
+        <button class="tab is-on" type="button" data-tab="students">유아 명단</button>
+        <button class="tab" type="button" data-tab="routes">차량·노선</button>
+        <button class="tab" type="button" data-tab="data">데이터</button>
+      </div>
+
+      <!-- ① 유아 명단 -->
+      <div id="tab-students" class="tab-panel">
+        <div class="toolbar">
+          <input id="stu-search" class="input" type="search" placeholder="이름으로 찾기">
+          <button id="stu-add" class="btn btn-sm btn-primary" type="button">+ 추가</button>
+        </div>
+
+        <div class="btn-row">
+          <button id="csv-toggle" class="btn btn-sm" type="button">CSV 일괄 등록</button>
+          <button id="csv-template" class="btn btn-sm" type="button">양식 내려받기</button>
+        </div>
+
+        <div id="csv-panel" class="editor" hidden>
+          <p class="hint">엑셀에서 복사해 붙여넣거나 CSV 파일을 고르세요.<br>
+            순서: 이름, 생년월일(6자리), 반, 등원차량, 등원정류장, 하원차량, 하원정류장</p>
+          <textarea id="csv-text" class="input textarea" rows="5"
+                    placeholder="김민준,220315,꿈도담4반,노랑차,글로벌파크베르디움,노랑차,글로벌파크베르디움"></textarea>
+          <label class="btn btn-sm file-label">CSV 파일 선택
+            <input id="csv-file" type="file" accept=".csv,text/csv,text/plain" hidden>
+          </label>
+          <p id="csv-msg" class="msg" hidden></p>
+          <div class="btn-row">
+            <button id="csv-apply" class="btn btn-primary btn-sm" type="button">일괄 등록하기</button>
+            <button id="csv-cancel" class="btn btn-ghost btn-sm" type="button">닫기</button>
+          </div>
+        </div>
+
+        <div id="stu-editor" class="editor" hidden>
+          <h3 id="stu-editor-title">유아 추가</h3>
+          <label class="field"><span class="field-label">이름</span>
+            <input id="f-name" class="input" type="text"></label>
+          <label class="field"><span class="field-label">생년월일 6자리</span>
+            <input id="f-birth" class="input" type="text" inputmode="numeric" maxlength="6" placeholder="220514"></label>
+          <label class="field"><span class="field-label">반</span>
+            <input id="f-class" class="input" type="text" placeholder="예) 꿈도담4반"></label>
+          <div class="grid2">
+            <label class="field"><span class="field-label">등원차량</span>
+              <select id="f-am-bus" class="input"></select></label>
+            <label class="field"><span class="field-label">등원정류장</span>
+              <select id="f-am-stop" class="input"></select></label>
+            <label class="field"><span class="field-label">하원차량</span>
+              <select id="f-pm-bus" class="input"></select></label>
+            <label class="field"><span class="field-label">하원정류장</span>
+              <select id="f-pm-stop" class="input"></select></label>
+          </div>
+          <p id="stu-editor-msg" class="msg err" hidden></p>
+          <div class="btn-row">
+            <button id="stu-save" class="btn btn-primary btn-sm" type="button">저장</button>
+            <button id="stu-cancel" class="btn btn-ghost btn-sm" type="button">취소</button>
+          </div>
+        </div>
+
+        <div id="stu-list" class="admin-list"></div>
+        <p id="stu-count" class="hint"></p>
+      </div>
+
+      <!-- ② 차량·노선 -->
+      <div id="tab-routes" class="tab-panel" hidden>
+        <div id="bus-chips" class="chips"></div>
+
+        <label class="field"><span class="field-label">동승보호자 이름</span>
+          <input id="esc-name" class="input" type="text" placeholder="예) 김하늘"></label>
+        <label class="field"><span class="field-label">동승보호자 연락처</span>
+          <input id="esc-phone" class="input" type="tel" inputmode="tel" placeholder="0508-0000-0000"></label>
+
+        <h3 class="sub-title">등원 노선</h3>
+        <div id="route-am" class="route-list"></div>
+        <button class="btn btn-sm btn-block" type="button" data-add-stop="am">+ 등원 정류장 추가</button>
+
+        <h3 class="sub-title">하원 노선</h3>
+        <div id="route-pm" class="route-list"></div>
+        <button class="btn btn-sm btn-block" type="button" data-add-stop="pm">+ 하원 정류장 추가</button>
+
+        <p id="route-msg" class="msg" hidden></p>
+        <button id="route-save" class="btn btn-primary btn-block" type="button">노선 저장</button>
+      </div>
+
+      <!-- ③ 데이터 -->
+      <div id="tab-data" class="tab-panel" hidden>
+        <p id="data-mode" class="hint"></p>
+        <button id="btn-ping" class="btn btn-sm" type="button">Supabase 연결 확인</button>
+        <p id="ping-msg" class="msg" hidden></p>
+
+        <h3 class="sub-title">백업</h3>
+        <div class="btn-row">
+          <button id="btn-export" class="btn btn-sm" type="button">JSON 내보내기</button>
+          <label class="btn btn-sm file-label">JSON 가져오기
+            <input id="file-import" type="file" accept=".json,application/json" hidden>
+          </label>
+        </div>
+
+        <h3 class="sub-title">관리자 비밀번호 변경</h3>
+        <input id="pin-new" class="input" type="password" inputmode="numeric" maxlength="12" placeholder="새 비밀번호 (6자리 이상)">
+        <p id="pin-msg" class="msg" hidden></p>
+        <button id="btn-setpin" class="btn btn-sm" type="button">비밀번호 변경</button>
+
+        <h3 class="sub-title">세션</h3>
+        <button id="btn-logout" class="btn btn-ghost btn-sm" type="button">로그아웃</button>
+        <p class="hint">앱 버전 <span id="app-ver"></span></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/data.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
