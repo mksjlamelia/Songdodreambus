@@ -248,12 +248,12 @@
       var amStop = amRide ? amStopRaw : '';
       var pmStop = pmRide ? pmStopRaw : '';
 
-      if (amBus && !amStop) warnings.push(name + ': 등원정류장이 비어 있어요.');
-      if (pmBus && !pmStop) warnings.push(name + ': 하원정류장이 비어 있어요.');
-      if (amBus && amStop && opts.findStop && !opts.findStop(amBus, 'am', amStop)) {
+      if (amRide && !amStop) warnings.push(name + ': 등원정류장이 비어 있어요.');
+      if (pmRide && !pmStop) warnings.push(name + ': 하원정류장이 비어 있어요.');
+      if (amRide && amStop && opts.findStop && !opts.findStop(amBus, 'am', amStop)) {
         warnings.push(name + ': 등원정류장 “' + amStop + '”이(가) ' + (opts.nameOf ? opts.nameOf(amBus) : '해당 차량') + ' 노선에 없어요.');
       }
-      if (pmBus && pmStop && opts.findStop && !opts.findStop(pmBus, 'pm', pmStop)) {
+      if (pmRide && pmStop && opts.findStop && !opts.findStop(pmBus, 'pm', pmStop)) {
         warnings.push(name + ': 하원정류장 “' + pmStop + '”이(가) ' + (opts.nameOf ? opts.nameOf(pmBus) : '해당 차량') + ' 노선에 없어요.');
       }
 
