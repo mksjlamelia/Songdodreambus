@@ -769,7 +769,7 @@
   /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
   function ensureXlsx(cb) {
     if (window.XLSX) { cb(true); return; }
-    var sources = ['vendor/xlsx.full.min.js?v=20261203f', CFG.xlsxCdn];
+    var sources = ['vendor/xlsx.full.min.js?v=20261203g', CFG.xlsxCdn];
     var i = 0;
     function next() {
       if (window.XLSX) { cb(true); return; }
