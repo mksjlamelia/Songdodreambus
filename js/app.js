@@ -760,7 +760,7 @@
   /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
   function ensureXlsx(cb) {
     if (window.XLSX) { cb(true); return; }
-    var sources = ['vendor/xlsx.full.min.js?v=20261204b', CFG.xlsxCdn];
+    var sources = ['vendor/xlsx.full.min.js?v=20261204c', CFG.xlsxCdn];
     var i = 0;
     function next() {
       if (window.XLSX) { cb(true); return; }
@@ -1227,6 +1227,9 @@
       showRouteFileMsg('노선 엑셀(.xlsx, .xls) 또는 CSV 파일만 올릴 수 있어요.', 'err');
       return;
     }
+    /* 새 파일을 고르면 지난번 미리보기는 지웁니다. */
+    state.routePreview = null;
+    if ($('route-xlsx-preview')) { $('route-xlsx-preview').hidden = true; $('route-xlsx-preview').innerHTML = ''; }
     showRouteFileMsg('파일을 읽는 중…', '');
     var reader = new FileReader();
     reader.onload = function () {
