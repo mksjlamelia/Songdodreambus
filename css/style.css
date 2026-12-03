@@ -385,6 +385,27 @@ select.input {
 
 .sub-title { margin: 18px 0 8px; font-size: 14px; font-weight: 800; color: var(--ink-2); }
 
+/* ---------- 노선 엑셀 · 사진 일괄 ---------- */
+.tool-box {
+  margin: 10px 0 6px; padding: 13px 14px; background: #fff;
+  border-radius: 14px; box-shadow: 0 3px 12px rgba(22, 32, 46, 0.06);
+}
+.tool-box h3 { margin: 0 0 6px; font-size: 15px; font-weight: 800; }
+.tool-box .hint { margin: 4px 0 9px; }
+.tool-box .btn-row { margin: 8px 0 0; }
+.tool-box .file-label { display: flex; width: 100%; }
+.file-label.is-busy { opacity: 0.6; pointer-events: none; }
+.preview-line { margin: 10px 0 4px; font-size: 13px; font-weight: 600; line-height: 1.6; color: var(--ink-2); }
+.preview-sub { margin: 12px 0 4px; font-size: 12.5px; font-weight: 800; color: var(--ink-2); }
+.preview-list {
+  list-style: none; margin: 4px 0 0; padding: 0;
+  font-size: 12.5px; font-weight: 600; line-height: 1.65; color: var(--ink-2);
+}
+.preview-list li { padding: 2px 0; border-bottom: 1px dashed #EDF1F7; }
+.preview-list li:last-child { border-bottom: 0; }
+.preview-list .bus-name { font-weight: 800; color: var(--ink); }
+.match-note { font-size: 11.5px; font-weight: 600; color: var(--ink-3); }
+
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px; }
 .chip {
   display: inline-flex; align-items: center; gap: 6px;

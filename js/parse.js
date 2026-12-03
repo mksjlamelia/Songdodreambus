@@ -342,6 +342,467 @@
     ];
   }
 
+  /* ======================================================================
+     노선 엑셀 (.xlsx) — 내보내기 · 읽기 · 정류장 사진 파일명 매칭
+     ----------------------------------------------------------------------
+     * 노선표 시트: 구분(등원/하원), 차량명, 순서, 정류장명, 시간, 승하차위치
+     * 차량정보 시트: 차량명, 대표색, 동승보호자 이름, 연락처, 유치원 도착/출발
+     * 사진은 엑셀에 담지 않습니다. 정류장 이름이 같으면 기존 photo 를 유지합니다.
+     ====================================================================== */
+
+  /* "831" "08:31" "8시31분" "8.31" / 엑셀 시간값(0.3548..) -> "08:31" */
+  function normalizeTime(v) {
+    if (v instanceof Date && !isNaN(v.getTime())) {
+      return pad2(v.getHours()) + ':' + pad2(v.getMinutes());
+    }
+    if (typeof v === 'number' && isFinite(v) && v > 0 && v < 1) {
+      var mins = Math.round(v * 24 * 60) % (24 * 60);
+      return pad2(Math.floor(mins / 60)) + ':' + pad2(mins % 60);
+    }
+    var s = str(v).trim();
+    if (!s) return '';
+    var m = s.match(/(\d{1,2})\s*(?::|\.|시)\s*(\d{1,2})/);
+    var h, mi, d;
+    if (m) {
+      h = parseInt(m[1], 10); mi = parseInt(m[2], 10);
+    } else {
+      d = s.replace(/[^0-9]/g, '');
+      if (d.length === 3) { h = parseInt(d.charAt(0), 10); mi = parseInt(d.slice(1), 10); }
+      else if (d.length === 4) { h = parseInt(d.slice(0, 2), 10); mi = parseInt(d.slice(2), 10); }
+      else return s;
+    }
+    if (isNaN(h) || isNaN(mi) || h > 23 || mi > 59) return s;
+    return pad2(h) + ':' + pad2(mi);
+  }
+
+  var ROUTE_LABELS = {
+    sheetRoute: '노선표',
+    sheetVehicle: '차량정보',
+    sheetGuide: '안내',
+    cols: ['구분', '차량명', '순서', '정류장명', '시간', '승하차위치'],
+    vehicleCols: ['차량명', '대표색', '동승보호자 이름', '동승보호자 연락처', '등원 유치원 도착', '하원 유치원 출발']
+  };
+
+  function routeHeaderField(v) {
+    var h = norm(v);
+    if (!h) return '';
+    if (h === '구분' || (h.indexOf('등원') >= 0 && h.indexOf('하원') >= 0)) return 'period';
+    if (h.indexOf('정류장') >= 0 || h.indexOf('정류소') >= 0) return 'stop';
+    if (h.indexOf('시간') >= 0 || h.indexOf('시각') >= 0) return 'time';
+    if (h.indexOf('승하차') >= 0 || h.indexOf('위치') >= 0 || h.indexOf('설명') >= 0 || h.indexOf('메모') >= 0) return 'desc';
+    if (h.indexOf('순서') >= 0 || h === '번' || h === '번호' || h.indexOf('순번') >= 0) return 'order';
+    if (h.indexOf('차량') >= 0 || h.indexOf('버스') >= 0) return 'bus';
+    return '';
+  }
+
+  function routeHeaderMap(row) {
+    var map = {}, hits = 0, i, k;
+    row = row || [];
+    for (i = 0; i < row.length; i++) {
+      k = routeHeaderField(row[i]);
+      if (!k || map[k] !== undefined) continue;
+      map[k] = i; hits++;
+    }
+    if (map.bus === undefined || map.stop === undefined || map.period === undefined) return null;
+    if (hits < 3) return null;
+    return map;
+  }
+
+  function findRouteHeader(rows) {
+    var limit = Math.min((rows || []).length, 10), r, map;
+    for (r = 0; r < limit; r++) {
+      map = routeHeaderMap(rows[r]);
+      if (map) return { row: r, map: map };
+    }
+    return null;
+  }
+
+  function isSchoolStop(name) {
+    var s = norm(name);
+    return s.indexOf('유치원') >= 0 || s.indexOf('학교도착') >= 0 || s === '학교';
+  }
+
+  function cloneEntries(list) {
+    return (list || []).map(function (e) {
+      var o = { stop: e.stop, time: e.time || '' };
+      if (e.school) o.school = true;
+      return o;
+    });
+  }
+
+  /* ------------------------------------------------------------------
+     노선표 읽기
+     opts = {
+       resolveBus: function (nameText) -> busId | '' ,
+       buses: [{id,name}],
+       existingRoutes: 현재 routes (파일에 없는 구간·유치원 줄을 채울 때),
+       schoolName: '유치원 도착'
+     }
+     반환: { ok, routes:{busId:{am:[],pm:[]}}, stopsDesc:{이름:설명}, errors, warnings, summary }
+     ------------------------------------------------------------------ */
+  function parseRouteRows(rows, opts) {
+    opts = opts || {};
+    rows = rows || [];
+    var head = findRouteHeader(rows);
+    if (!head) {
+      return {
+        ok: false, routes: {}, stopsDesc: {}, errors: [
+          '노선표에서 머리글(구분·차량명·정류장명)을 찾지 못했어요.\n' +
+          '[현재 노선 엑셀 내려받기]로 받은 파일의 “노선표” 시트를 그대로 고쳐 올려 주세요.'
+        ], warnings: [], summary: null
+      };
+    }
+
+    var idx = head.map, start = head.row + 1;
+    var schoolName = opts.schoolName || '유치원 도착';
+    var existing = opts.existingRoutes || {};
+    var errors = [], warnings = [], notes = [];
+    var buckets = {};
+    var stopsDesc = {};
+    var seenBus = {};
+    var r, periodKey, busId;
+
+    function pick(row, key) {
+      var c = idx[key];
+      if (c === undefined || c === null || c >= row.length) return '';
+      return row[c];
+    }
+
+    for (r = start; r < rows.length; r++) {
+      var row = rows[r] || [];
+      var rowNo = r + 1;
+      var periodRaw = str(pick(row, 'period')).replace(/\u00a0/g, ' ').trim();
+      var busRaw = str(pick(row, 'bus')).replace(/\u00a0/g, ' ').trim();
+      var stopRaw = str(pick(row, 'stop')).replace(/\u00a0/g, ' ').trim();
+      var timeRaw = pick(row, 'time');
+      var descRaw = str(pick(row, 'desc')).replace(/\u00a0/g, ' ').trim();
+      var orderRaw = str(pick(row, 'order')).replace(/\u00a0/g, ' ').trim();
+
+      if (!periodRaw && !busRaw && !stopRaw) continue;                 /* 빈 줄 */
+      if (routeHeaderField(periodRaw) === 'period' && routeHeaderField(busRaw) === 'bus') continue; /* 반복 머리글 */
+
+      if (periodRaw.indexOf('등원') === 0 || periodRaw.indexOf('오전') === 0) periodKey = 'am';
+      else if (periodRaw.indexOf('하원') === 0 || periodRaw.indexOf('오후') === 0) periodKey = 'pm';
+      else periodKey = '';
+      if (!periodKey) {
+        errors.push(rowNo + '번째 줄: 구분이 “' + (periodRaw || '빈칸') + '”이에요. 등원 또는 하원으로 적어 주세요.');
+        continue;
+      }
+      if (!busRaw) { errors.push(rowNo + '번째 줄: 차량명이 비어 있어요.'); continue; }
+      busId = opts.resolveBus ? opts.resolveBus(busRaw) : '';
+      if (!busId) {
+        errors.push(rowNo + '번째 줄: 차량 “' + busRaw + '”을(를) 찾지 못했어요. (빨강차~회색차 중 하나로 적어 주세요)');
+        continue;
+      }
+      if (!stopRaw) { errors.push(rowNo + '번째 줄(' + busRaw + '): 정류장명이 비어 있어요.'); continue; }
+
+      var school = isSchoolStop(stopRaw);
+      var entry;
+      if (school) {
+        entry = { stop: schoolName, time: normalizeTime(timeRaw), school: true };
+      } else {
+        entry = { stop: stopRaw, time: normalizeTime(timeRaw) };
+        if (descRaw) stopsDesc[stopRaw] = descRaw;
+      }
+      entry._order = /^\d+(\.\d+)?$/.test(orderRaw) ? parseFloat(orderRaw) : null;
+      entry._seq = r;
+      entry._row = rowNo;
+
+      if (!buckets[busId]) buckets[busId] = { am: [], pm: [] };
+      buckets[busId][periodKey].push(entry);
+      seenBus[busId] = true;
+    }
+
+    var routes = {};
+    var perBus = [];
+    var totalAm = 0, totalPm = 0;
+    var buses = opts.buses || [];
+
+    buses.forEach(function (bus) {
+      if (!seenBus[bus.id]) return;
+      var src = buckets[bus.id];
+      var oldRoute = existing[bus.id] || {};
+      var target = { am: cloneEntries(oldRoute.am), pm: cloneEntries(oldRoute.pm) };
+      var row = { id: bus.id, name: bus.name, amOld: countStops(target.am), amNew: countStops(target.am), pmOld: countStops(target.pm), pmNew: countStops(target.pm) };
+      var changed = false;
+
+      ['am', 'pm'].forEach(function (pk) {
+        var list = src[pk];
+        if (!list.length) {
+          notes.push(bus.name + ' ' + (pk === 'am' ? '등원' : '하원') + ': 파일에 줄이 없어 기존 노선을 그대로 두었어요.');
+          return;
+        }
+
+        var sorted = list.slice().sort(function (a, b) {
+          if (a._order !== null && b._order !== null) return a._order - b._order;
+          return a._seq - b._seq;
+        });
+
+        var out = [], seenStop = {}, schoolCount = 0;
+        var lastSchool = null;
+        sorted.forEach(function (e) {
+          var key = norm(e.stop);
+          if (e.school) {
+            schoolCount++;
+            lastSchool = e;
+            return;
+          }
+          if (seenStop[key]) {
+            warnings.push(rowNoText(bus.name, pk, e._row) + ': 정류장 “' + e.stop + '”이(가) 같은 노선에 두 번 있어요. 위 줄만 씁니다.');
+            return;
+          }
+          seenStop[key] = true;
+          out.push({ stop: e.stop, time: e.time || '' });
+        });
+        if (schoolCount > 1) {
+          warnings.push(bus.name + ' ' + (pk === 'am' ? '등원' : '하원') + ': “유치원 도착” 줄이 여러 개라 마지막 줄 시각을 씁니다.');
+        }
+        if (schoolCount > 0) {
+          out.push({ stop: schoolName, time: lastSchool.time || '', school: true });
+        } else {
+          var oldSchool = schoolEntryOf(oldRoute[pk]);
+          out.push({ stop: schoolName, time: oldSchool ? (oldSchool.time || '') : '', school: true });
+          notes.push(bus.name + ' ' + (pk === 'am' ? '등원' : '하원') + ': 파일에 “유치원 도착” 줄이 없어 기존 시각(' + ((oldSchool && oldSchool.time) || '없음') + ')으로 채웠어요.');
+        }
+
+        /* 기존과 같은지 비교 (순서·이름·시각) */
+        if (JSON.stringify(target[pk]) !== JSON.stringify(out)) changed = true;
+        target[pk] = out;
+        row[pk === 'am' ? 'amNew' : 'pmNew'] = countStops(out);
+      });
+
+      routes[bus.id] = target;
+      totalAm += row.amNew;
+      totalPm += row.pmNew;
+      row.changed = changed;
+      perBus.push(row);
+    });
+
+    function rowNoText(busName, pk, rowNo) {
+      return busName + ' ' + (pk === 'am' ? '등원' : '하원') + ' ' + (rowNo || '?') + '번째 줄';
+    }
+
+    if (!perBus.length) {
+      errors.push('노선표에서 적용할 줄을 하나도 읽지 못했어요. 구분·차량명·정류장명을 확인해 주세요.');
+    }
+
+    return {
+      ok: !errors.length && !!perBus.length,
+      routes: routes,
+      stopsDesc: stopsDesc,
+      errors: errors,
+      warnings: warnings,
+      notes: notes,
+      summary: {
+        buses: perBus.length,
+        amStops: totalAm,
+        pmStops: totalPm,
+        perBus: perBus
+      }
+    };
+  }
+
+  function countStops(list) {
+    var n = 0, i;
+    for (i = 0; i < (list || []).length; i++) if (!list[i].school) n++;
+    return n;
+  }
+
+  function schoolEntryOf(list) {
+    var i;
+    for (i = 0; i < (list || []).length; i++) if (list[i].school) return list[i];
+    return null;
+  }
+
+  /* ---------------------------------------------------------- 차량정보 읽기 */
+  function vehicleHeaderField(v) {
+    var h = norm(v);
+    if (!h) return '';
+    if (h.indexOf('연락처') >= 0 || h.indexOf('전화') >= 0 || h.indexOf('휴대폰') >= 0) return 'phone';
+    if (h.indexOf('동승') >= 0 && h.indexOf('이름') >= 0) return 'escortName';
+    if (h.indexOf('동승') >= 0) return 'escortName';
+    if (h.indexOf('차량') >= 0 || h.indexOf('버스') >= 0) return 'bus';
+    if (h.indexOf('이름') >= 0) return 'escortName';
+    return '';
+  }
+
+  function parseVehicleRows(rows, opts) {
+    opts = opts || {};
+    rows = rows || [];
+    var map = null, headRow = -1, i, r, k, row;
+    var limit = Math.min(rows.length, 10);
+    for (r = 0; r < limit && !map; r++) {
+      row = rows[r] || [];
+      var m = {}, hits = 0;
+      for (i = 0; i < row.length; i++) {
+        k = vehicleHeaderField(row[i]);
+        if (!k || m[k] !== undefined) continue;
+        m[k] = i; hits++;
+      }
+      if (m.bus !== undefined && m.phone !== undefined) { map = m; headRow = r; }
+    }
+    if (!map) return { escorts: {}, errors: [], warnings: [], count: 0 };
+
+    var escorts = {}, errors = [], warnings = [], count = 0;
+    for (r = headRow + 1; r < rows.length; r++) {
+      row = rows[r] || [];
+      var rowNo = r + 1;
+      function pick2(key) {
+        var c = map[key];
+        if (c === undefined || c >= row.length) return '';
+        return str(row[c]).replace(/\u00a0/g, ' ').trim();
+      }
+      var busRaw = pick2('bus');
+      if (!busRaw) continue;
+      var busId = opts.resolveBus ? opts.resolveBus(busRaw) : '';
+      if (!busId) { errors.push(rowNo + '번째 줄(차량정보): 차량 “' + busRaw + '”을(를) 찾지 못했어요.'); continue; }
+      var phone = pick2('phone');
+      var name = pick2('escortName');
+      if (!phone) continue;                        /* 빈 칸은 기존 값 유지 */
+      escorts[busId] = { name: name, phone: phone };
+      count++;
+    }
+    return { escorts: escorts, errors: errors, warnings: warnings, count: count };
+  }
+
+  /* ------------------------------------------------------------ 내보내기 */
+  function routeSheetRows(cfg) {
+    cfg = cfg || {};
+    var rows = [ROUTE_LABELS.cols.slice()];
+    var buses = cfg.buses || [];
+    var stops = cfg.stops || {};
+    var routes = cfg.routes || {};
+    buses.forEach(function (bus) {
+      ['am', 'pm'].forEach(function (pk) {
+        var list = ((routes[bus.id] || {})[pk]) || [];
+        var n = 0;
+        list.forEach(function (e) {
+          n++;
+          var info = stops[e.stop] || {};
+          rows.push([
+            pk === 'am' ? '등원' : '하원',
+            bus.name,
+            e.school ? '' : n,
+            e.stop || '',
+            e.time || '',
+            e.school ? '' : (info.desc || '')
+          ]);
+        });
+      });
+    });
+    return rows;
+  }
+
+  function vehicleSheetRows(cfg, withEscorts) {
+    cfg = cfg || {};
+    var rows = [ROUTE_LABELS.vehicleCols.slice()];
+    (cfg.buses || []).forEach(function (bus) {
+      var esc = (cfg.escorts || {})[bus.id] || {};
+      var am = schoolEntryOf(((cfg.routes || {})[bus.id] || {}).am);
+      var pm = schoolEntryOf(((cfg.routes || {})[bus.id] || {}).pm);
+      rows.push([
+        bus.name,
+        bus.color || '',
+        withEscorts === false ? '' : (esc.name || ''),
+        withEscorts === false ? '' : (esc.phone || ''),
+        am ? (am.time || '') : '',
+        pm ? (pm.time || '') : ''
+      ]);
+    });
+    return rows;
+  }
+
+  function guideSheetRows() {
+    return [
+      ['통학차량 노선 엑셀 · 사용 안내'],
+      [''],
+      ['1. “노선표” 시트만 고쳐서 올리면 됩니다. (다른 시트는 그대로 두세요)'],
+      ['2. 구분은 “등원” 또는 “하원”으로 적어 주세요.'],
+      ['3. 차량명은 빨강차 · 주황차 · 노랑차 · 초록차 · 파랑차 · 보라차 · 분홍차 · 회색차 중 하나로 적어 주세요.'],
+      ['4. 시간은 08:31 처럼 적어 주세요. 비워 두어도 됩니다. (8시31분, 831 도 알아서 바꿉니다)'],
+      ['5. 순서는 정류장이 도는 차례입니다. 비어 있으면 위에서부터 차례로 봅니다.'],
+      ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 비우면 기존 설명이 그대로 남습니다.'],
+      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진은 그대로 유지됩니다.'],
+      ['8. 파일에 없는 차량이나 등원/하원 줄은 기존 노선을 그대로 둡니다. (지우려면 관리자 화면에서 직접 지워 주세요)'],
+      ['9. “유치원 도착” 줄은 지우지 마세요. 없으면 기존 시각으로 채웁니다.'],
+      ['10. 같은 정류장 이름을 쓰면 등원·하원이 사진과 위치 설명을 함께 씁니다.'],
+      [''],
+      ['※ 올리면 먼저 읽은 결과를 보여 주고, [이 내용으로 적용하기]를 눌러야 실제로 저장됩니다.']
+    ];
+  }
+
+  /* -------------------------------------------- 정류장 사진 파일명 매칭 */
+  function photoNameKey(s, loose) {
+    var v = str(s);
+    if (v.normalize) { try { v = v.normalize('NFKC'); } catch (e) { /* ignore */ } }
+    v = v.toLowerCase().replace(/\u00a0/g, ' ');
+    v = v.replace(/[·・∙‧․]/g, '·').replace(/[–—―−]/g, '-');
+    v = v.replace(/\s+/g, '');
+    if (loose) v = v.replace(/[·.,_:\-\/\\()\[\]{}\"'“”‘’]/g, '');
+    return v;
+  }
+
+  function stripExt(name) {
+    return str(name).replace(/\.[^.\/\\]+$/, '');
+  }
+
+  /* 파일 이름에서 앞 번호(01_)와 뒤 복사 표시(_1, (2))를 떼어 냅니다. */
+  function photoBase(fileName) {
+    var b = stripExt(fileName).replace(/\u00a0/g, ' ').trim();
+    b = b.replace(/^\d{1,3}\s*[._)\-]\s*/, '');
+    b = b.replace(/\s*[_\-(]\s*\d{1,2}\s*\)?$/, '');
+    return b.trim();
+  }
+
+  /*
+    파일 이름 목록과 정류장 이름 목록을 맞춥니다.
+    완전 일치 → 특수문자 무시 일치 → 부분 일치(후보가 하나일 때만) 순서입니다.
+    결과: [{ file, base, stop, how, candidates }]
+      how: exact | loose | partial | ambiguous | none | empty
+  */
+  function matchPhotoNames(fileNames, stopNames) {
+    var stops = [], seen = {};
+    (stopNames || []).forEach(function (n) {
+      var name = str(n).trim();
+      if (!name || seen[name]) return;
+      seen[name] = true;
+      stops.push({ name: name, exact: photoNameKey(name, false), loose: photoNameKey(name, true) });
+    });
+
+    return (fileNames || []).map(function (file) {
+      var base = photoBase(file);
+      var out = { file: file, base: base, stop: '', how: 'none', candidates: [] };
+      var exact = photoNameKey(base, false), loose = photoNameKey(base, true);
+      if (!loose) { out.how = 'empty'; return out; }
+
+      var i, hits = [];
+      for (i = 0; i < stops.length; i++) if (stops[i].exact === exact) hits.push(stops[i].name);
+      if (hits.length === 1) { out.stop = hits[0]; out.how = 'exact'; return out; }
+      if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+
+      hits = [];
+      for (i = 0; i < stops.length; i++) if (stops[i].loose === loose) hits.push(stops[i].name);
+      if (hits.length === 1) { out.stop = hits[0]; out.how = 'loose'; return out; }
+      if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+
+      if (loose.length >= 3) {
+        hits = [];
+        for (i = 0; i < stops.length; i++) if (stops[i].loose.indexOf(loose) >= 0) hits.push(stops[i].name);
+        if (hits.length === 1) { out.stop = hits[0]; out.how = 'partial'; return out; }
+        if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+
+        hits = [];
+        for (i = 0; i < stops.length; i++) {
+          if (stops[i].loose.length >= 3 && loose.indexOf(stops[i].loose) >= 0) hits.push(stops[i].name);
+        }
+        if (hits.length === 1) { out.stop = hits[0]; out.how = 'partial'; return out; }
+        if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+      }
+
+      return out;
+    });
+  }
+
   var api = {
     norm: norm,
     digits: digits,
@@ -355,7 +816,22 @@
     parseDelimited: parseDelimited,
     toCSV: toCSV,
     templateRows: templateRows,
-    FIELDS: FIELD_LABEL
+    FIELDS: FIELD_LABEL,
+
+    /* 노선 엑셀·사진 매칭 */
+    normalizeTime: normalizeTime,
+    ROUTE_LABELS: ROUTE_LABELS,
+    findRouteHeader: findRouteHeader,
+    parseRouteRows: parseRouteRows,
+    parseVehicleRows: parseVehicleRows,
+    routeSheetRows: routeSheetRows,
+    vehicleSheetRows: vehicleSheetRows,
+    guideSheetRows: guideSheetRows,
+    isSchoolStop: isSchoolStop,
+    countStops: countStops,
+    photoNameKey: photoNameKey,
+    photoBase: photoBase,
+    matchPhotoNames: matchPhotoNames
   };
 
   root.BUS_PARSE = api;

@@ -34,7 +34,10 @@
     configLoaded: false,
     remoteConfigEmpty: false,
     configError: null,
-    seeding: false
+    seeding: false,
+    routePreview: null,
+    photoUndo: null,
+    photoBusy: false
   };
 
   /* ---------------------------------------------------------------- util */
@@ -93,22 +96,10 @@
     return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',0.13)';
   }
 
-  /* "831" "08:31" "8시31분" -> "08:31" */
+  /* "831" "08:31" "8시31분" -> "08:31" (parse.js 와 같은 규칙) */
   function normalizeTime(v) {
-    var s = String(v == null ? '' : v).trim();
-    if (!s) return '';
-    var m = s.match(/(\d{1,2})\s*(?::|\.|시)\s*(\d{1,2})/);
-    var h, mi, d;
-    if (m) {
-      h = parseInt(m[1], 10); mi = parseInt(m[2], 10);
-    } else {
-      d = s.replace(/[^0-9]/g, '');
-      if (d.length === 3) { h = parseInt(d.charAt(0), 10); mi = parseInt(d.slice(1), 10); }
-      else if (d.length === 4) { h = parseInt(d.slice(0, 2), 10); mi = parseInt(d.slice(2), 10); }
-      else return s;
-    }
-    if (isNaN(h) || isNaN(mi) || h > 23 || mi > 59) return s;
-    return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+    if (P && P.normalizeTime) return P.normalizeTime(v);
+    return String(v == null ? '' : v).trim();
   }
 
   /* --------------------------------------------------------------- config */
@@ -769,7 +760,7 @@
   /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
   function ensureXlsx(cb) {
     if (window.XLSX) { cb(true); return; }
-    var sources = ['vendor/xlsx.full.min.js?v=20261204a', CFG.xlsxCdn];
+    var sources = ['vendor/xlsx.full.min.js?v=20261204b', CFG.xlsxCdn];
     var i = 0;
     function next() {
       if (window.XLSX) { cb(true); return; }
@@ -1122,6 +1113,417 @@
     $('route-' + period).innerHTML = routeRowsHTML(busId, period);
   }
 
+  /* ====================================================================
+     노선 엑셀(.xlsx) 내려받기 · 올리기
+     ==================================================================== */
+  function showRouteXlsxMsg(text, kind) {
+    var el = $('route-xlsx-msg');
+    if (!el) return;
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
+  }
+
+  function routeXlsxOpts() {
+    return {
+      resolveBus: function (name) { var b = busByName(name); return b ? b.id : ''; },
+      buses: state.config.buses,
+      existingRoutes: state.config.routes,
+      schoolName: '유치원 도착'
+    };
+  }
+
+  /* 노선에 나오는 정류장 이름 (사진 매칭·새 정류장 생성에 씀) */
+  function collectStopNames() {
+    var seen = {}, out = [];
+    state.config.buses.forEach(function (bus) {
+      ['am', 'pm'].forEach(function (p) {
+        var list = routeOf(bus.id, p);
+        list.forEach(function (e) {
+          if (e.school || !e.stop || seen[e.stop]) return;
+          seen[e.stop] = 1;
+          out.push(e.stop);
+        });
+      });
+    });
+    return out;
+  }
+
+  function todayStamp() {
+    var d = new Date();
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate());
+  }
+
+  function makeSheet(rows, widths) {
+    var ws = window.XLSX.utils.aoa_to_sheet(rows);
+    if (widths) ws['!cols'] = widths.map(function (w) { return { wch: w }; });
+    return ws;
+  }
+
+  function downloadRouteXlsx(templateOnly) {
+    ensureXlsx(function (ok) {
+      if (!ok) {
+        showRouteXlsxMsg('엑셀 기능을 불러오지 못했어요(오프라인). 인터넷 연결을 확인하고 다시 시도해 주세요.', 'err');
+        return;
+      }
+      try {
+        var lab = P.ROUTE_LABELS;
+        var wb = window.XLSX.utils.book_new();
+
+        var routeRows = templateOnly ? [lab.cols.slice()] : P.routeSheetRows(state.config);
+        window.XLSX.utils.book_append_sheet(wb, makeSheet(routeRows, [7, 10, 6, 26, 8, 40]), lab.sheetRoute);
+
+        var vehRows;
+        if (templateOnly) {
+          vehRows = [lab.vehicleCols.slice()];
+          state.config.buses.forEach(function (b) { vehRows.push([b.name, b.color || '', '', '', '', '']); });
+        } else {
+          vehRows = P.vehicleSheetRows(state.config);
+        }
+        window.XLSX.utils.book_append_sheet(wb, makeSheet(vehRows, [10, 10, 15, 19, 16, 16]), lab.sheetVehicle);
+
+        window.XLSX.utils.book_append_sheet(wb, makeSheet(P.guideSheetRows(), [90]), lab.sheetGuide);
+
+        var out = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        downloadBlob(new Blob([out], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        }), templateOnly ? '통학차량_노선_양식.xlsx' : ('통학차량_노선_' + todayStamp() + '.xlsx'));
+        showRouteXlsxMsg(templateOnly
+          ? '빈 양식을 내려받았어요. “노선표” 시트에 정류장을 적어 올려 주세요.'
+          : '현재 노선을 엑셀로 내려받았어요. 엑셀에서 고친 뒤 그대로 올리면 됩니다.', 'ok');
+      } catch (e) {
+        console.error('[bus] 노선 엑셀 만들기 실패', e);
+        showRouteXlsxMsg('엑셀 파일을 만들지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+      }
+    });
+  }
+
+  /* 워크북에서 시트 하나를 고릅니다. 이름이 맞으면 그 시트, 아니면 내용으로 찾습니다. */
+  function chooseSheetRows(wb, wantName, tester) {
+    var names = wb.SheetNames || [], i, ws, rows;
+    if (wantName) {
+      for (i = 0; i < names.length; i++) {
+        if (names[i] !== wantName || !wb.Sheets[names[i]]) continue;
+        return window.XLSX.utils.sheet_to_json(wb.Sheets[names[i]], { header: 1, raw: true, defval: '', blankrows: false });
+      }
+    }
+    for (i = 0; i < names.length; i++) {
+      ws = wb.Sheets[names[i]];
+      if (!ws) continue;
+      rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false });
+      if (tester(rows)) return rows;
+    }
+    return null;
+  }
+
+  function showRouteFileMsg(text, kind) { showRouteXlsxMsg(text, kind); }
+
+  function handleRouteFile(file) {
+    var name = String(file.name || '').toLowerCase();
+    var isCsv = /\.(csv|txt)$/.test(name);
+    var isXls = /\.(xlsx|xls|xlsm)$/.test(name);
+    if (!isCsv && !isXls) {
+      showRouteFileMsg('노선 엑셀(.xlsx, .xls) 또는 CSV 파일만 올릴 수 있어요.', 'err');
+      return;
+    }
+    showRouteFileMsg('파일을 읽는 중…', '');
+    var reader = new FileReader();
+    reader.onload = function () {
+      var buf = reader.result;
+      if (isCsv) {
+        try {
+          finishRouteRead(P.rowsFromText(decodeText(buf)), null, file.name);
+        } catch (e) {
+          showRouteFileMsg('CSV 파일을 읽지 못했어요. 엑셀(.xlsx) 파일로 올려 주세요.', 'err');
+        }
+        return;
+      }
+      ensureXlsx(function (ok) {
+        if (!ok) {
+          showRouteFileMsg('엑셀 파일을 읽는 기능을 불러오지 못했어요(오프라인). 잠시 후 다시 시도해 주세요.', 'err');
+          return;
+        }
+        try {
+          /* 노선표의 시간 칸은 숫자/문자 어느 쪽이어도 되게 날짜 변환 없이 읽습니다. */
+          var wb = window.XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false });
+          var opts = routeXlsxOpts();
+          var routeRows = chooseSheetRows(wb, P.ROUTE_LABELS.sheetRoute, function (rows) {
+            return !!P.findRouteHeader(rows);
+          });
+          var vehicleRows = chooseSheetRows(wb, P.ROUTE_LABELS.sheetVehicle, function (rows) {
+            return P.parseVehicleRows(rows, opts).count > 0;
+          });
+          finishRouteRead(routeRows, vehicleRows, file.name);
+        } catch (e) {
+          console.error('[bus] 노선 엑셀 읽기 실패', e);
+          showRouteFileMsg('엑셀 파일을 읽지 못했어요. 파일이 열리는지 확인한 뒤 다시 시도해 주세요.', 'err');
+        }
+      });
+    };
+    reader.onerror = function () { showRouteFileMsg('파일을 읽지 못했어요.', 'err'); };
+    reader.readAsArrayBuffer(file);
+  }
+
+  function finishRouteRead(routeRows, vehicleRows, fileName) {
+    if (!routeRows || !routeRows.length) {
+      state.routePreview = null;
+      showRouteFileMsg('“노선표” 시트를 찾지 못했어요.\n[현재 노선 엑셀 내려받기]로 받은 파일을 그대로 고쳐 올려 주세요.', 'err');
+      return;
+    }
+    var res = P.parseRouteRows(routeRows, routeXlsxOpts());
+    var esc = null;
+    if (vehicleRows) {
+      var e = P.parseVehicleRows(vehicleRows, routeXlsxOpts());
+      if (e.count) esc = e;
+    }
+    state.routePreview = { res: res, esc: esc, fileName: fileName };
+    showRouteFileMsg('', '');
+    renderRoutePreview();
+  }
+
+  function renderRoutePreview() {
+    var pv = state.routePreview;
+    var box = $('route-xlsx-preview');
+    if (!box) return;
+    if (!pv) { box.hidden = true; box.innerHTML = ''; return; }
+
+    var res = pv.res, sum = res.summary;
+    var html = '';
+    if (sum) {
+      html += '<p class="preview-line"><b>' + esc(pv.fileName) + '</b>';
+      html += '<br>차량 ' + sum.buses + '대 · 등원 정류장 ' + sum.amStops + '곳 · 하원 정류장 ' + sum.pmStops + '곳을 읽었어요.</p>';
+      html += '<ul class="preview-list">';
+      sum.perBus.forEach(function (b) {
+        html += '<li><span class="bus-name">' + esc(b.name) + '</span> 등원 ' + b.amOld + '→' + b.amNew +
+          ' · 하원 ' + b.pmOld + '→' + b.pmNew + (b.changed ? '' : ' (그대로)') + '</li>';
+      });
+      html += '</ul>';
+    }
+
+    if (pv.esc && pv.esc.count) {
+      html += '<p class="preview-line">동승보호자 연락처 ' + pv.esc.count + '대도 함께 바뀝니다.</p>';
+    }
+
+    if (res.errors.length) {
+      html += '<p class="preview-sub">적용할 수 없는 줄 ' + res.errors.length + '개</p>';
+      html += '<p class="msg err">' + esc(res.errors.slice(0, 8).join('\n')) +
+        (res.errors.length > 8 ? '\n… 외 ' + (res.errors.length - 8) + '개' : '') + '</p>';
+    }
+    if (res.warnings.length) {
+      html += '<p class="preview-sub">확인할 점 ' + res.warnings.length + '개</p>';
+      html += '<p class="msg">' + esc(res.warnings.slice(0, 6).join('\n')) +
+        (res.warnings.length > 6 ? '\n… 외 ' + (res.warnings.length - 6) + '개' : '') + '</p>';
+    }
+    if (res.notes && res.notes.length) {
+      html += '<p class="msg">' + esc(res.notes.slice(0, 4).join('\n')) +
+        (res.notes.length > 4 ? '\n… 외 ' + (res.notes.length - 4) + '개' : '') + '</p>';
+    }
+
+    html += '<p class="hint">적용하면 저장된 노선이 바뀌고 학부모 화면에 바로 반영됩니다.\n' +
+      '정류장 사진은 정류장 이름이 같으면 그대로 유지됩니다.</p>';
+    html += '<div class="btn-row">';
+    html += '<button id="route-xlsx-apply" class="btn btn-primary btn-sm" type="button"' +
+      ((!sum || !sum.buses) ? ' disabled' : '') + '>이 내용으로 적용하기</button>';
+    html += '<button id="route-xlsx-cancel" class="btn btn-ghost btn-sm" type="button">취소</button>';
+    html += '</div>';
+
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
+  function closeRoutePreview() {
+    state.routePreview = null;
+    var box = $('route-xlsx-preview');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    if ($('route-xlsx-file')) $('route-xlsx-file').value = '';
+    showRouteXlsxMsg('', '');
+  }
+
+  function applyRoutePreview() {
+    var pv = state.routePreview;
+    if (!pv || !pv.res || !pv.res.summary || !pv.res.summary.buses) return;
+    var res = pv.res;
+    var snapshot = clone(state.config);
+
+    Object.keys(res.routes).forEach(function (id) { state.config.routes[id] = res.routes[id]; });
+    Object.keys(res.stopsDesc).forEach(function (name) { stopInfo(name).desc = res.stopsDesc[name]; });
+    collectStopNames().forEach(function (name) { stopInfo(name); });     /* 새 정류장은 빈 항목으로 */
+    if (pv.esc && pv.esc.escorts) {
+      Object.keys(pv.esc.escorts).forEach(function (id) { state.config.escorts[id] = pv.esc.escorts[id]; });
+    }
+
+    var btn = $('route-xlsx-apply');
+    if (btn) { btn.disabled = true; btn.textContent = '저장 중…'; }
+
+    Store.saveConfig(state.pin, state.config).then(function () {
+      state.remoteConfigEmpty = false;
+      updateSeedBox();
+      renderBusChips();
+      renderRoutes();
+      closeRoutePreview();
+      showRouteXlsxMsg('노선 엑셀을 적용했어요. 학부모 화면에도 바로 반영됩니다.', 'ok');
+    }).catch(function (err) {
+      state.config = snapshot;
+      renderBusChips();
+      renderRoutes();
+      if (btn) { btn.disabled = false; btn.textContent = '이 내용으로 적용하기'; }
+      showRouteXlsxMsg('저장하지 못해 원래 노선으로 되돌렸어요. ' + friendlyError(err), 'err');
+    });
+  }
+
+  /* ====================================================================
+     정류장 사진 여러 장 한꺼번에 (파일 이름으로 정류장 자동 매칭)
+     ==================================================================== */
+  function showBulkPhotoMsg(text, kind) {
+    var el = $('bulk-photo-msg');
+    if (!el) return;
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
+  }
+
+  function handleBulkPhotos(fileList) {
+    if (state.photoBusy) return;
+    var files = Array.prototype.slice.call(fileList || []).filter(function (f) {
+      return /^image\//.test(f.type || '') || /\.(jpe?g|png|gif|webp|heic|heif|bmp)$/i.test(f.name || '');
+    });
+    var box = $('bulk-photo-preview');
+    if (box) { box.hidden = true; box.innerHTML = ''; }
+    state.photoUndo = null;
+
+    if (!files.length) { showBulkPhotoMsg('사진 파일(jpg·png 등)을 골라 주세요.', 'err'); return; }
+    var names = collectStopNames();
+    if (!names.length) {
+      showBulkPhotoMsg('먼저 노선을 저장해 주세요. 노선에 있는 정류장 이름과 사진 파일 이름을 맞춥니다.', 'err');
+      return;
+    }
+
+    var matches = P.matchPhotoNames(files.map(function (f) { return f.name; }), names);
+    var byStop = {}, order = [], unmatched = [], dupNames = [];
+    matches.forEach(function (m, i) {
+      if (!m.stop) { unmatched.push({ m: m, file: files[i] }); return; }
+      if (byStop[m.stop]) dupNames.push(files[i].name);
+      else order.push(m.stop);
+      byStop[m.stop] = { stop: m.stop, file: files[i], how: m.how, name: files[i].name };
+    });
+    var jobs = order.map(function (k) { return byStop[k]; });
+
+    if (!jobs.length) {
+      renderBulkPhotoResult(0, [], [], unmatched, [], dupNames);
+      showBulkPhotoMsg('정류장 이름과 맞는 사진이 없어요. 파일 이름을 정류장 이름과 같게 바꿔 주세요.', 'err');
+      return;
+    }
+
+    var snapshot = clone(state.config);
+    var before = {};
+    jobs.forEach(function (j) { before[j.stop] = stopInfo(j.stop).photo || ''; });
+    var replaced = jobs.filter(function (j) { return !!before[j.stop]; }).map(function (j) { return j.stop; });
+
+    state.photoBusy = true;
+    var label = $('bulk-photo-label');
+    if (label) label.className = 'btn btn-sm btn-primary file-label is-busy';
+    var i = 0, okCount = 0, failed = [];
+
+    function next() {
+      if (i >= jobs.length) { saveBulk(); return; }
+      var j = jobs[i];
+      showBulkPhotoMsg('사진을 줄여 넣는 중… (' + (i + 1) + '/' + jobs.length + ') ' + j.name, '');
+      compressImage(j.file, function (url) {
+        if (url) { stopInfo(j.stop).photo = url; okCount++; }
+        else failed.push(j.name);
+        i++;
+        window.setTimeout(next, 0);
+      });
+    }
+
+    function saveBulk() {
+      if (!okCount) {
+        state.photoBusy = false;
+        state.config = snapshot;
+        if (label) label.className = 'btn btn-sm btn-primary file-label';
+        showBulkPhotoMsg('사진을 읽지 못했어요. 다른 사진(jpg·png)으로 다시 시도해 주세요.', 'err');
+        return;
+      }
+      /* 입력 중이던 노선 칸(시각·설명)도 함께 잃지 않도록 먼저 모읍니다. */
+      collectRoutesFromDOM();
+      Store.saveConfig(state.pin, state.config).then(function () {
+        state.photoBusy = false;
+        if (label) label.className = 'btn btn-sm btn-primary file-label';
+        state.photoUndo = { photos: before, at: Date.now() };
+        renderBusChips();
+        renderRoutes();
+        renderBulkPhotoResult(okCount, jobs, replaced, unmatched, failed, dupNames);
+        showBulkPhotoMsg(okCount + '장을 정류장 사진으로 저장했어요.', 'ok');
+      }).catch(function (err) {
+        state.photoBusy = false;
+        state.config = snapshot;
+        if (label) label.className = 'btn btn-sm btn-primary file-label';
+        renderBusChips();
+        renderRoutes();
+        showBulkPhotoMsg('저장하지 못해 원래 사진으로 되돌렸어요. ' + friendlyError(err), 'err');
+      });
+    }
+
+    next();
+  }
+
+  function renderBulkPhotoResult(okCount, jobs, replaced, unmatched, failed, dupNames) {
+    var box = $('bulk-photo-preview');
+    if (!box) return;
+    var html = '';
+    if (okCount) {
+      html += '<p class="preview-sub">연결한 정류장 ' + okCount + '곳</p><ul class="preview-list">';
+      jobs.forEach(function (j) {
+        if (failed.indexOf(j.name) >= 0) return;
+        html += '<li><span class="bus-name">' + esc(j.stop) + '</span> ← ' + esc(j.name) +
+          (replaced.indexOf(j.stop) >= 0 ? ' <span class="match-note">(기존 사진 바뀜)</span>' : '') + '</li>';
+      });
+      html += '</ul>';
+    }
+    if (failed.length) {
+      html += '<p class="preview-sub">읽지 못한 사진 ' + failed.length + '장</p>';
+      html += '<p class="msg err">' + esc(failed.join(', ')) + '</p>';
+    }
+    if (unmatched.length) {
+      html += '<p class="preview-sub">연결하지 못한 파일 ' + unmatched.length + '장</p><ul class="preview-list">';
+      unmatched.forEach(function (u) {
+        var why = u.m.how === 'ambiguous'
+          ? '여러 정류장과 비슷해요: ' + u.m.candidates.slice(0, 4).join(', ')
+          : '같은 이름의 정류장이 없어요';
+        html += '<li><span class="bus-name">' + esc(u.file.name) + '</span> <span class="match-note">' + esc(why) + '</span></li>';
+      });
+      html += '</ul>';
+    }
+    if (dupNames.length) {
+      html += '<p class="hint">같은 정류장에 여러 장이 맞아 마지막 사진만 넣었어요: ' + esc(dupNames.join(', ')) + '</p>';
+    }
+    if (okCount && state.photoUndo) {
+      html += '<div class="btn-row"><button id="bulk-photo-undo" class="btn btn-ghost btn-sm" type="button">방금 바꾼 사진 되돌리기</button></div>';
+    }
+    box.innerHTML = html;
+    box.hidden = !html;
+  }
+
+  function undoBulkPhotos() {
+    if (!state.photoUndo) return;
+    var photos = state.photoUndo.photos;
+    var btn = $('bulk-photo-undo');
+    if (btn) { btn.disabled = true; btn.textContent = '되돌리는 중…'; }
+    Object.keys(photos).forEach(function (name) { stopInfo(name).photo = photos[name]; });
+    Store.saveConfig(state.pin, state.config).then(function () {
+      state.photoUndo = null;
+      renderBusChips();
+      renderRoutes();
+      var box = $('bulk-photo-preview');
+      if (box) { box.hidden = true; box.innerHTML = ''; }
+      showBulkPhotoMsg('사진을 되돌렸어요.', 'ok');
+    }).catch(function (err) {
+      if (btn) { btn.disabled = false; btn.textContent = '방금 바꾼 사진 되돌리기'; }
+      showBulkPhotoMsg('되돌리지 못했어요. ' + friendlyError(err), 'err');
+    });
+  }
+
   /* ---- 데이터 ---- */
   function pingSupabase() {
     var msg = $('ping-msg');
@@ -1340,6 +1742,29 @@
     });
 
     $('route-save').addEventListener('click', saveRoutes);
+
+    $('route-xlsx-download').addEventListener('click', function () { downloadRouteXlsx(false); });
+    $('route-xlsx-template').addEventListener('click', function () { downloadRouteXlsx(true); });
+    $('route-xlsx-file').addEventListener('change', function () {
+      var f = this.files && this.files[0];
+      this.value = ''; /* 같은 파일을 다시 골라도 읽도록 */
+      if (!f) return;
+      handleRouteFile(f);
+    });
+    $('route-xlsx-preview').addEventListener('click', function (e) {
+      var id = e.target && e.target.id;
+      if (id === 'route-xlsx-apply') applyRoutePreview();
+      else if (id === 'route-xlsx-cancel') closeRoutePreview();
+    });
+    $('bulk-photo-file').addEventListener('change', function () {
+      var list = Array.prototype.slice.call(this.files || []);
+      this.value = '';
+      if (!list.length) return;
+      handleBulkPhotos(list);
+    });
+    $('bulk-photo-preview').addEventListener('click', function (e) {
+      if (e.target && e.target.id === 'bulk-photo-undo') undoBulkPhotos();
+    });
 
     $('btn-ping').addEventListener('click', pingSupabase);
     $('btn-export').addEventListener('click', exportJSON);

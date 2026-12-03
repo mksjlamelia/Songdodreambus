@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1B3E6F">
 <meta name="format-detection" content="telephone=no">
 <title>통학차량 노선 조회 | 인천송도꿈유아학교</title>
-<link rel="stylesheet" href="css/style.css?v=20261204a">
+<link rel="stylesheet" href="css/style.css?v=20261204b">
 </head>
 <body>
 
@@ -152,6 +152,33 @@
 
       <!-- ② 차량·노선 -->
       <div id="tab-routes" class="tab-panel" hidden>
+        <div class="tool-box">
+          <h3>노선 엑셀(.xlsx)</h3>
+          <p class="hint">노선·시간·승하차 위치를 엑셀로 한꺼번에 정리할 수 있어요.<br>
+            현재 노선을 내려받아 고친 뒤 그대로 올리면 됩니다. 정류장 사진은 이름이 같으면 그대로 유지돼요.</p>
+          <div class="btn-row">
+            <button id="route-xlsx-download" class="btn btn-sm btn-primary" type="button">현재 노선 엑셀 내려받기</button>
+            <button id="route-xlsx-template" class="btn btn-sm" type="button">빈 양식 내려받기</button>
+          </div>
+          <label id="route-xlsx-label" class="btn btn-sm file-label">노선 엑셀 올리기
+            <input id="route-xlsx-file" type="file" hidden
+                   accept=".xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
+          </label>
+          <p id="route-xlsx-msg" class="msg" hidden></p>
+          <div id="route-xlsx-preview" hidden></div>
+        </div>
+
+        <div class="tool-box">
+          <h3>정류장 사진 여러 장 올리기</h3>
+          <p class="hint">사진 파일 이름을 정류장 이름과 같게 바꾼 뒤 여러 장을 한꺼번에 고르면 자동으로 연결돼요.
+            (예: <b>센터니얼.jpg</b>, <b>풍림아이원1.png</b>) 가로 640px로 줄여 저장합니다.</p>
+          <label id="bulk-photo-label" class="btn btn-sm btn-primary file-label">사진 여러 장 선택
+            <input id="bulk-photo-file" type="file" accept="image/*" multiple hidden>
+          </label>
+          <p id="bulk-photo-msg" class="msg" hidden></p>
+          <div id="bulk-photo-preview" hidden></div>
+        </div>
+
         <div id="bus-chips" class="chips"></div>
 
         <label class="field"><span class="field-label">동승보호자 이름</span>
@@ -202,9 +229,9 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261204a"></script>
-<script src="js/data.js?v=20261204a"></script>
-<script src="js/parse.js?v=20261204a"></script>
-<script src="js/app.js?v=20261204a"></script>
+<script src="js/config.js?v=20261204b"></script>
+<script src="js/data.js?v=20261204b"></script>
+<script src="js/parse.js?v=20261204b"></script>
+<script src="js/app.js?v=20261204b"></script>
 </body>
 </html>
