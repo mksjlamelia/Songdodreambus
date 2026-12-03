@@ -68,7 +68,7 @@ window.BUS_DEFAULTS = {
       am: [
         { stop: '아트윈푸르지오', time: '08:22' },
         { stop: '퍼스트파크13·14', time: '08:27' },
-        { stop: '센테니얼', time: '08:29' },
+        { stop: '센터니얼', time: '08:29' },
         { stop: '프라이엄뷰/마스터뷰21단지', time: '08:32' },
         { stop: '파크에비뉴/퍼스트파크15', time: '08:38' },
         { stop: 'SK뷰센트럴', time: '08:44' },
@@ -79,7 +79,7 @@ window.BUS_DEFAULTS = {
         { stop: '센트럴시티', time: '16:11' },
         { stop: 'SK뷰센트럴', time: '16:16' },
         { stop: '퍼스트파크13·14', time: '16:19' },
-        { stop: '센테니얼', time: '16:23' },
+        { stop: '센터니얼', time: '16:23' },
         { stop: '아트윈푸르지오', time: '16:25' },
         { stop: '프라이엄뷰/마스터뷰21단지', time: '16:25' },
         { stop: '파크에비뉴/퍼스트파크15', time: '16:34' },
@@ -166,7 +166,7 @@ window.BUS_DEFAULTS = {
   stops: {
     '아트윈푸르지오':            { desc: '102동 이마트24 앞', photo: 'assets/stops/artwin.jpg' },
     '퍼스트파크13·14':           { desc: '퍼스트파크13단지 정문 인근 (GS편의점 앞)', photo: 'assets/stops/firstpark13.jpg' },
-    '센테니얼':                  { desc: '정문', photo: 'assets/stops/centennial.jpg' },
+    '센터니얼':                  { desc: '정문', photo: 'assets/stops/centennial.jpg' },
     '프라이엄뷰/마스터뷰21단지':  { desc: '프라이엄뷰 20블록 후문 경로당 인근 버스정류장', photo: 'assets/stops/primview21.jpg' },
     '파크에비뉴/퍼스트파크15':    { desc: '파크에비뉴 정문 (1604동 인근)', photo: 'assets/stops/parkavenue.jpg' },
     'SK뷰센트럴':                { desc: '102동 인근 장구바이크', photo: 'assets/stops/skview.jpg' },
