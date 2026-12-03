@@ -576,6 +576,8 @@
     var msg = $('stu-editor-msg');
     if (!name) { msg.hidden = false; msg.textContent = '이름을 입력해 주세요.'; return; }
     if (birth.length !== 6) { msg.hidden = false; msg.textContent = '생년월일 6자리를 입력해 주세요.'; return; }
+    if ($('f-am-bus').value && !$('f-am-stop').value) { msg.hidden = false; msg.textContent = '등원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
+    if ($('f-pm-bus').value && !$('f-pm-stop').value) { msg.hidden = false; msg.textContent = '하원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
 
     var stu = {
       id: state.editingId || ('stu-' + Date.now() + '-' + Math.floor(Math.random() * 1000)),
