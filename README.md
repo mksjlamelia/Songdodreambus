@@ -33,6 +33,10 @@
 
 > ⚠️ `demoMode: false` 로 바꾸기 전에는 실제 원아 이름을 넣어도 학부모 화면에 나오지 않습니다.
 > 반대로 SQL을 실행하기 전에 `false` 로 바꾸면 조회가 되지 않으니 순서를 지켜 주세요.
+>
+> ⚠️ 2026-12-03 확인 결과, `js/config.js` 에 들어 있는 키로는 Supabase가
+> `Invalid API key` 로 응답했습니다. 연결 전에 Supabase 대시보드 **Settings → API** 에서
+> Project URL 과 publishable(또는 anon) 키를 **다시 복사해** `js/config.js` 에 넣어 주세요.
 
 ## 3. 관리자 화면
 
@@ -81,7 +85,13 @@
 - **회색차 하원의 유치원 도착 시각**: 원본 표에서 아이콘에 가려져 확인할 수 없어 비워 두었습니다.
 - 나머지 정류장의 상세 위치(괄호 설명)도 원본에 없어 비어 있습니다.
 
-## 7. 파일 구성
+## 7. 배포(GitHub Pages) 설정
+
+저장소는 올라가 있지만 **Pages가 아직 켜져 있지 않아** `https://mksjlamelia.github.io/Songdodreambus/`
+가 404로 나옵니다. GitHub 저장소 → **Settings → Pages** → Source `Deploy from a branch`,
+Branch `main` / 폴더 `/ (root)` 로 저장하면 1~2분 뒤 열립니다.
+
+## 8. 파일 구성
 
 ```
 index.html                     화면
