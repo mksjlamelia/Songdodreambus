@@ -379,7 +379,7 @@ select.input {
 }
 .stop-row.is-school { background: #F7F9FD; }
 .stop-row-main { display: flex; gap: 6px; align-items: center; }
-.stop-row input[type="time"] { width: 104px; min-height: 42px; padding: 8px 8px; font-size: 15px; }
+.stop-row input.time-in { width: 84px; min-height: 42px; padding: 8px 6px; font-size: 15px; text-align: center; font-variant-numeric: tabular-nums; letter-spacing: 0.2px; }
 .stop-row .stop-title { flex: 1; min-height: 42px; font-size: 14.5px; }
 .stop-row .stop-sub { margin-top: 6px; display: flex; gap: 6px; }
 .stop-row .stop-desc-in { flex: 1; min-height: 40px; font-size: 13.5px; padding: 8px 10px; }

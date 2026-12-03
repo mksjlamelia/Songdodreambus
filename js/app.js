@@ -57,6 +57,24 @@
     return !v || v === 'individual' || v === '개별' || v === '-';
   }
 
+  /* "831" "08:31" "8시31분" -> "08:31" */
+  function normalizeTime(v) {
+    var s = String(v == null ? '' : v).trim();
+    if (!s) return '';
+    var m = s.match(/(\d{1,2})\s*(?::|\.|시)\s*(\d{1,2})/);
+    var h, mi, d;
+    if (m) {
+      h = parseInt(m[1], 10); mi = parseInt(m[2], 10);
+    } else {
+      d = s.replace(/[^0-9]/g, '');
+      if (d.length === 3) { h = parseInt(d.charAt(0), 10); mi = parseInt(d.slice(1), 10); }
+      else if (d.length === 4) { h = parseInt(d.slice(0, 2), 10); mi = parseInt(d.slice(2), 10); }
+      else return s;
+    }
+    if (isNaN(h) || isNaN(mi) || h > 23 || mi > 59) return s;
+    return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+  }
+
   /* --------------------------------------------------------------- config */
   function mergeConfig(base, saved) {
     var out = clone(base);
@@ -732,14 +750,14 @@
       if (e.school) {
         html += '<div class="stop-row is-school" data-period="' + period + '" data-i="' + i + '">' +
           '<div class="stop-row-main">' +
-          '<input class="input" type="time" data-f="time" value="' + esc(e.time || '') + '">' +
+          '<input class="input time-in" type="text" inputmode="numeric" maxlength="5" data-f="time" value="' + esc(e.time || '') + '" placeholder="09:00">' +
           '<span class="school-note">🏫 ' + esc(e.stop) + '</span></div></div>';
         return;
       }
       var info = stopInfo(e.stop);
       html += '<div class="stop-row" data-period="' + period + '" data-i="' + i + '">' +
         '<div class="stop-row-main">' +
-        '<input class="input" type="time" data-f="time" value="' + esc(e.time || '') + '">' +
+        '<input class="input time-in" type="text" inputmode="numeric" maxlength="5" data-f="time" value="' + esc(e.time || '') + '" placeholder="08:00">' +
         '<input class="input stop-title" type="text" data-f="stop" value="' + esc(e.stop) + '" placeholder="정류장 이름">' +
         '</div>' +
         '<div class="stop-sub">' +
@@ -775,13 +793,13 @@
         if (!stopEl) {
           var note = row.querySelector('.school-note');
           var t = note ? note.textContent.replace('🏫', '').trim() : '유치원 도착';
-          arr.push({ stop: t, time: timeEl ? timeEl.value : '', school: true });
+          arr.push({ stop: t, time: timeEl ? normalizeTime(timeEl.value) : '', school: true });
           return;
         }
         var name = stopEl.value.trim();
         if (!name) return;
         if (descEl) stopInfo(name).desc = descEl.value.trim();
-        arr.push({ stop: name, time: timeEl ? timeEl.value : '' });
+        arr.push({ stop: name, time: timeEl ? normalizeTime(timeEl.value) : '' });
       });
       if (!state.config.routes[busId]) state.config.routes[busId] = { am: [], pm: [] };
       state.config.routes[busId][period] = arr;
