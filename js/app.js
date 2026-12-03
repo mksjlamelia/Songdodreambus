@@ -303,6 +303,7 @@
       return Store.listStudents(pin).then(function () { return true; })
         .catch(function (err) {
           if (isKeyInvalid(err) || isSetupMissing(err)) throw err; /* 안내가 필요한 연결 오류 */
+          if (/TOO_MANY_TRIES/i.test(errText(err))) throw err;   /* 잠금 안내 */
           if (err && (err.status === 400 || err.status === 401 || err.status === 403)) return false;
           throw err;
         });
@@ -542,7 +543,9 @@
   function refreshAdmin() {
     $('data-mode').textContent = state.mode === 'demo'
       ? '현재 미리보기(데모) 모드입니다. 실제 명단 연결 전이라 이 브라우저에만 저장됩니다.'
-      : 'Supabase 실제 명단에 연결되어 있습니다.';
+      : (state.configError
+        ? 'Supabase에 아직 연결하지 못했어요. 아래 [Supabase 연결 확인]을 눌러 이유를 확인해 주세요.'
+        : 'Supabase 실제 명단에 연결되어 있습니다.');
     loadStudents();
     renderBusChips();
     renderRoutes();
