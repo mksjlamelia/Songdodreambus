@@ -27,6 +27,36 @@
     return str(s).replace(/[^0-9]/g, '');
   }
 
+  /* ---------------------------------------------------- 차량 미탑승 표기
+     엑셀·붙여넣기에 "안 탄다"는 뜻으로 적는 말들.
+       도보하원 / 도보등원 / 도보 / 개별등원 / 개별하원 / 개별 /
+       직접등원 / 직접하원 / 미이용 / 없음 / - / 빈칸
+     ※ 도보하원 처럼 적은 말은 화면에 그대로 보여 주기 위해 글자를 살립니다. */
+  var INDIVIDUAL_WORDS = [
+    '개별', '개별등원', '개별하원',
+    '도보', '도보등원', '도보하원',
+    '직접', '직접등원', '직접하원',
+    '미이용', '미탑승', '없음', '해당없음',
+    'individual', '-'
+  ];
+
+  function isIndividualValue(v) {
+    var s = norm(v).replace(/[–—―]/g, '-');
+    if (!s) return true;
+    for (var i = 0; i < INDIVIDUAL_WORDS.length; i++) {
+      if (s === INDIVIDUAL_WORDS[i]) return true;
+    }
+    return false;
+  }
+
+  /* 화면에 그대로 보여 줄 문구. 뜻이 없는 빈칸·개별·- 는 '' 로 돌려 기본 문구를 쓰게 합니다. */
+  function individualLabel(v) {
+    var shown = str(v).replace(/\u00a0/g, ' ').trim();
+    var s = norm(shown).replace(/[–—―]/g, '-');
+    if (!s || s === 'individual' || s === '-' || s === '개별') return '';
+    return shown;
+  }
+
   function pad2(n) {
     return (n < 10 ? '0' : '') + n;
   }
@@ -145,7 +175,7 @@
   /*
     opts = {
       resolveBus: function (nameText) -> busId 또는 null,
-      isIndividual: function (nameText) -> true/false,
+      isIndividual: function (nameText) -> true/false (위 기본 표기에 더해 쓸 말이 있으면)
       nameOf: function (busId) -> 차량 이름,
       findStop: function (busId, period, stopName) -> true/false (선택)
     }
@@ -153,6 +183,9 @@
   function parseRows(rows, opts) {
     opts = opts || {};
     rows = rows || [];
+    var indiv = opts.isIndividual
+      ? function (v) { return isIndividualValue(v) || !!opts.isIndividual(v); }
+      : isIndividualValue;
 
     var head = findHeader(rows);
     var idx = head ? head.map : { name: 0, birth: 1, cls: 2, amBus: 3, amStop: 4, pmBus: 5, pmStop: 6 };
@@ -189,24 +222,31 @@
         continue;
       }
 
-      var amBus = '', pmBus = '';
-      if (!opts.isIndividual || !opts.isIndividual(amBusRaw)) {
+      var amBus = '', pmBus = '', amRide = false, pmRide = false;
+      if (indiv(amBusRaw)) {
+        /* 안 타는 경우: 적어 둔 말(도보하원 등)을 그대로 보관합니다. */
+        amBus = individualLabel(amBusRaw);
+      } else {
         amBus = amBusRaw && opts.resolveBus ? opts.resolveBus(amBusRaw) : '';
+        amRide = !!amBus;
         if (!amBus) {
-          errors.push(rowNo + '번째 줄(' + name + '): 등원차량 “' + amBusRaw + '”을(를) 알 수 없어요. (차량·노선에 있는 이름 그대로 적어 주세요)');
+          errors.push(rowNo + '번째 줄(' + name + '): 등원차량 “' + amBusRaw + '”을(를) 알 수 없어요. (차량·노선에 있는 이름 그대로, 안 타면 “도보등원”이나 빈칸으로 적어 주세요)');
           continue;
         }
       }
-      if (!opts.isIndividual || !opts.isIndividual(pmBusRaw)) {
+      if (indiv(pmBusRaw)) {
+        pmBus = individualLabel(pmBusRaw);
+      } else {
         pmBus = pmBusRaw && opts.resolveBus ? opts.resolveBus(pmBusRaw) : '';
+        pmRide = !!pmBus;
         if (!pmBus) {
-          errors.push(rowNo + '번째 줄(' + name + '): 하원차량 “' + pmBusRaw + '”을(를) 알 수 없어요. (차량·노선에 있는 이름 그대로 적어 주세요)');
+          errors.push(rowNo + '번째 줄(' + name + '): 하원차량 “' + pmBusRaw + '”을(를) 알 수 없어요. (차량·노선에 있는 이름 그대로, 안 타면 “도보하원”이나 빈칸으로 적어 주세요)');
           continue;
         }
       }
 
-      var amStop = amBus ? amStopRaw : '';
-      var pmStop = pmBus ? pmStopRaw : '';
+      var amStop = amRide ? amStopRaw : '';
+      var pmStop = pmRide ? pmStopRaw : '';
 
       if (amBus && !amStop) warnings.push(name + ': 등원정류장이 비어 있어요.');
       if (pmBus && !pmStop) warnings.push(name + ': 하원정류장이 비어 있어요.');
@@ -279,13 +319,16 @@
   /* students -> CSV 글 (머리글 포함) */
   function toCSV(students, nameOf) {
     var out = [['이름', '생년월일', '반', '등원차량', '등원정류장', '하원차량', '하원정류장']];
+    function busCell(id) {
+      if (!id) return '개별';
+      if (isIndividualValue(id)) return id;   /* 도보하원 등은 적은 그대로 */
+      return nameOf ? nameOf(id) : id;
+    }
     (students || []).forEach(function (s) {
       out.push([
         s.name, s.birth, s.class_name || '',
-        s.am_bus ? (nameOf ? nameOf(s.am_bus) : s.am_bus) : '개별',
-        s.am_stop || '',
-        s.pm_bus ? (nameOf ? nameOf(s.pm_bus) : s.pm_bus) : '개별',
-        s.pm_stop || ''
+        busCell(s.am_bus), s.am_stop || '',
+        busCell(s.pm_bus), s.pm_stop || ''
       ]);
     });
     return out.map(function (r) { return r.map(q).join(','); }).join('\r\n');
@@ -302,6 +345,8 @@
   var api = {
     norm: norm,
     digits: digits,
+    isIndividualValue: isIndividualValue,
+    individualLabel: individualLabel,
     birth6: birth6,
     serialParts: serialParts,
     hasHeader: hasHeader,

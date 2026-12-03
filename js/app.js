@@ -63,8 +63,34 @@
   }
 
   function isIndividual(busId) {
+    if (P && P.isIndividualValue) return P.isIndividualValue(busId);
     var v = norm(busId);
     return !v || v === 'individual' || v === '개별' || v === '-';
+  }
+
+  /* 차량 미탑승 문구: 엑셀에 적은 그대로(도보하원 등), 없으면 '개별 하원' */
+  function individualLabel(busId, period) {
+    var shown = P && P.individualLabel ? P.individualLabel(busId) : '';
+    if (shown) return shown;
+    return '개별 ' + (period === 'am' ? '등원' : '하원');
+  }
+
+  /* 차량 색 위에 읽히는 글자색 (밝은 노랑차는 어두운 글자) */
+  function inkFor(color) {
+    var m = String(color || '').match(/^#?([0-9a-f]{6})$/i);
+    if (!m) return '#FFFFFF';
+    var n = parseInt(m[1], 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    function lin(c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+    var L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    return (L + 0.05) / 0.05 > 4.5 ? '#1B2430' : '#FFFFFF';
+  }
+
+  function softFor(color) {
+    var m = String(color || '').match(/^#?([0-9a-f]{6})$/i);
+    if (!m) return 'transparent';
+    var n = parseInt(m[1], 16);
+    return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',0.13)';
   }
 
   /* "831" "08:31" "8시31분" -> "08:31" */
@@ -387,8 +413,8 @@
 
   /* -------------------------------------------------------------- render */
   function busBadge(bus) {
-    return '<span class="bus" style="--bus:' + esc(bus.color) + '">' +
-      '<span class="bus-dot"></span>' + esc(bus.name) + '</span>';
+    return '<span class="bus" style="--bus:' + esc(bus.color) + ';--bus-ink:' + esc(inkFor(bus.color)) + '">' +
+      '<span class="bus-ico" aria-hidden="true">🚌</span>' + esc(bus.name) + '</span>';
   }
 
   function rideCard(stu, period) {
@@ -396,16 +422,23 @@
     var stopName = period === 'am' ? stu.am_stop : stu.pm_stop;
     var label = period === 'am' ? '등원' : '하원';
     var isAm = period === 'am';
+    var none = isIndividual(busId);
+    var accent = none ? '#C9D3E0' : getBus(busId).color;
     var html = '';
 
-    html += '<article class="ride ' + period + '">';
+    html += '<article class="ride ' + period + (none ? ' ride-individual' : '') + '"' +
+      ' style="--bus:' + esc(accent) + ';--bus-soft:' + esc(none ? 'transparent' : softFor(accent)) + '">';
     html += '<div class="ride-head"><span class="period">' +
       (isAm ? '☀️' : '🌙') + ' ' + label + '</span>';
 
-    if (isIndividual(busId)) {
-      html += '<span class="bus" style="--bus:#B7C2D0"><span class="bus-dot"></span>차량 미이용</span>';
+    if (none) {
+      var walkLabel = individualLabel(busId, period);
+      html += '<span class="bus is-none" style="--bus:#DCE3ED;--bus-ink:#39465A">차량 미이용</span>';
       html += '</div>';
-      html += '<div class="individual-box"><span class="emoji">🚶</span>개별 ' + label + '</div>';
+      html += '<div class="individual-box"><span class="emoji" aria-hidden="true">🚶</span>' +
+        '<span class="individual-label">' + esc(walkLabel) + '</span></div>';
+      html += '<div class="school-line">' + label +
+        '은 차량을 타지 않습니다. 정확한 시간은 담임선생님께 확인해 주세요.</div>';
       html += '</article>';
       return html;
     }
@@ -617,9 +650,9 @@
 
     var html = '';
     list.forEach(function (s) {
-      var am = isIndividual(s.am_bus) ? '개별' :
+      var am = isIndividual(s.am_bus) ? individualLabel(s.am_bus, 'am') :
         (getBus(s.am_bus).name + ' · ' + (s.am_stop || '정류장 없음'));
-      var pm = isIndividual(s.pm_bus) ? '개별' :
+      var pm = isIndividual(s.pm_bus) ? individualLabel(s.pm_bus, 'pm') :
         (getBus(s.pm_bus).name + ' · ' + (s.pm_stop || '정류장 없음'));
       html += '<div class="stu-item">';
       html += '<div class="stu-line1"><span class="stu-name">' + esc(s.name) + '</span>' +
@@ -637,12 +670,21 @@
     $('stu-count').textContent = '전체 ' + state.students.length + '명';
   }
 
-  function busOptions(selected) {
+  function busOptions(selected, period) {
+    var walk = period === 'pm' ? ['도보하원', '직접하원'] : ['도보등원', '직접등원'];
     var html = '<option value="">개별 (차량 미이용)</option>';
+    walk.forEach(function (w) {
+      html += '<option value="' + esc(w) + '"' + (w === selected ? ' selected' : '') + '>' + esc(w) + '</option>';
+    });
     state.config.buses.forEach(function (b) {
       html += '<option value="' + esc(b.id) + '"' + (b.id === selected ? ' selected' : '') + '>' +
         esc(b.name) + '</option>';
     });
+    /* 엑셀에서 적은 다른 표기(개별하원·없음 등)도 그대로 보이게 */
+    if (selected && html.indexOf('value="' + esc(selected) + '"') < 0) {
+      var shown = (P && P.individualLabel ? P.individualLabel(selected) : '') || selected;
+      html += '<option value="' + esc(selected) + '" selected>' + esc(shown) + '</option>';
+    }
     return html;
   }
 
@@ -673,8 +715,8 @@
     $('f-name').value = stu ? stu.name : '';
     $('f-birth').value = stu ? stu.birth : '';
     $('f-class').value = stu ? stu.class_name : '';
-    $('f-am-bus').innerHTML = busOptions(stu ? stu.am_bus : '');
-    $('f-pm-bus').innerHTML = busOptions(stu ? stu.pm_bus : '');
+    $('f-am-bus').innerHTML = busOptions(stu ? stu.am_bus : '', 'am');
+    $('f-pm-bus').innerHTML = busOptions(stu ? stu.pm_bus : '', 'pm');
     $('f-am-stop').innerHTML = stopOptions(stu ? stu.am_bus : '', stu ? stu.am_stop : '');
     $('f-pm-stop').innerHTML = stopOptions(stu ? stu.pm_bus : '', stu ? stu.pm_stop : '');
     $('stu-editor-msg').hidden = true;
@@ -688,8 +730,8 @@
     var msg = $('stu-editor-msg');
     if (!name) { msg.hidden = false; msg.textContent = '이름을 입력해 주세요.'; return; }
     if (birth.length !== 6) { msg.hidden = false; msg.textContent = '생년월일 6자리를 입력해 주세요.'; return; }
-    if ($('f-am-bus').value && !$('f-am-stop').value) { msg.hidden = false; msg.textContent = '등원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
-    if ($('f-pm-bus').value && !$('f-pm-stop').value) { msg.hidden = false; msg.textContent = '하원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
+    if (!isIndividual($('f-am-bus').value) && !$('f-am-stop').value) { msg.hidden = false; msg.textContent = '등원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
+    if (!isIndividual($('f-pm-bus').value) && !$('f-pm-stop').value) { msg.hidden = false; msg.textContent = '하원정류장을 골라 주세요. (없으면 차량·노선에서 먼저 추가)'; return; }
 
     var stu = {
       id: state.editingId || ('stu-' + Date.now() + '-' + Math.floor(Math.random() * 1000)),
@@ -697,9 +739,9 @@
       birth: birth,
       class_name: $('f-class').value.trim(),
       am_bus: $('f-am-bus').value,
-      am_stop: $('f-am-bus').value ? $('f-am-stop').value : '',
+      am_stop: isIndividual($('f-am-bus').value) ? '' : $('f-am-stop').value,
       pm_bus: $('f-pm-bus').value,
-      pm_stop: $('f-pm-bus').value ? $('f-pm-stop').value : ''
+      pm_stop: isIndividual($('f-pm-bus').value) ? '' : $('f-pm-stop').value
     };
 
     Store.saveStudent(state.pin, stu).then(function () {
@@ -727,7 +769,7 @@
   /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
   function ensureXlsx(cb) {
     if (window.XLSX) { cb(true); return; }
-    var sources = ['vendor/xlsx.full.min.js?v=20261203e', CFG.xlsxCdn];
+    var sources = ['vendor/xlsx.full.min.js?v=20261203f', CFG.xlsxCdn];
     var i = 0;
     function next() {
       if (window.XLSX) { cb(true); return; }
