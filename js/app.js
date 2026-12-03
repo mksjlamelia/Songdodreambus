@@ -754,16 +754,19 @@
 
   /* 엑셀에서 저장한 CSV 는 CP949(euc-kr)일 때가 많아 두 가지로 읽어 봅니다. */
   function decodeText(buf) {
-    var text = '';
+    var bytes = new Uint8Array(buf), text = '', i;
     if (window.TextDecoder) {
       try {
-        text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
       } catch (e) {
-        try { text = new TextDecoder('euc-kr').decode(buf); }
-        catch (e2) { text = new TextDecoder('utf-8').decode(buf); }
+        try { text = new TextDecoder('euc-kr').decode(bytes); }
+        catch (e2) { text = new TextDecoder('utf-8').decode(bytes); }
       }
     } else {
-      text = new TextDecoder ? new TextDecoder('utf-8').decode(buf) : String(buf);
+      /* 아주 오래된 브라우저용 UTF-8 해석 */
+      var bin = '';
+      for (i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+      try { text = decodeURIComponent(escape(bin)); } catch (e3) { text = bin; }
     }
     return String(text).replace(/^\uFEFF/, '');
   }
@@ -786,6 +789,7 @@
   function applyRowsToTextarea(rows, fileName) {
     var res = P.parseRows(rows, parseOpts());
     if (!res.list.length) {
+      $('csv-text').value = '';
       showCsvMsg(res.errors.length
         ? res.errors.slice(0, 8).join('\n')
         : '등록할 유아를 찾지 못했어요. 머리글과 내용을 확인해 주세요.', 'err');
@@ -1235,6 +1239,7 @@
     $('csv-apply').addEventListener('click', applyCsv);
     $('csv-file').addEventListener('change', function () {
       var f = this.files && this.files[0];
+      this.value = ''; /* 같은 파일을 다시 골라도 읽도록 */
       if (!f) return;
       handleUploadFile(f);
     });
