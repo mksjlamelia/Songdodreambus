@@ -6,7 +6,8 @@
 --   1) Supabase 대시보드 > SQL Editor 에서 이 파일 전체를 붙여넣고 [Run]
 --   2) 아래 "관리자 비밀번호" 부분의 123456 을 원하는 번호로 바꿔 쓰거나,
 --      앱 관리자 화면 > 데이터 탭에서 비밀번호를 변경하세요.
---   3) 앱의 js/config.js 에서 demoMode: false 로 바꾸면 실제 명단에 연결됩니다.
+--   3) 앱의 js/config.js 는 demoMode: false 로 설정되어 있으므로 SQL 실행 즉시 연결됩니다.
+--      관리자(기본 123456)로 로그인하면 기본 노선 8대·정류장 사진 13장이 DB에 자동 저장됩니다.
 --
 --  안전 설계
 --   * bus_students(유아 명단)는 anon 키로 직접 SELECT 할 수 없습니다.
@@ -327,6 +328,15 @@ begin
          updated_at = now()
    where id = 'main';
 
+  -- 관리자 행이 아직 없는 경우에도 바꿀 수 있게 합니다.
+  if not found then
+    insert into public.bus_admin (id, pin_hash)
+    values ('main', crypt(p_new_pin, gen_salt('bf', 10)))
+    on conflict (id) do update set
+      pin_hash = excluded.pin_hash,
+      updated_at = now();
+  end if;
+
   return jsonb_build_object('ok', true);
 end;
 $$;
@@ -342,6 +352,8 @@ grant execute on function public.admin_save_config(text, jsonb)      to anon, au
 grant execute on function public.admin_set_pin(text, text)           to anon, authenticated;
 
 -- ------------------------------------------------------------- 6. 기본값
+-- bus_config 의 노선·정류장·동승보호자는 앱이 관리자 로그인 직후 자동으로 저장합니다.
+-- (빈 행만 만들어 두어 앱이 "아직 노선이 없다"를 알 수 있게 합니다.)
 insert into public.bus_config (id) values ('main')
 on conflict (id) do nothing;
 

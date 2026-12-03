@@ -10,6 +10,7 @@
   var CFG = window.BUS_CONFIG || {};
   var DEFAULTS = window.BUS_DEFAULTS;
   var DEMO_SEED = window.BUS_DEMO_STUDENTS || [];
+  var P = window.BUS_PARSE;
 
   var LS = {
     config: 'kkum-bus.config.v1',
@@ -17,14 +18,23 @@
     pin: 'kkum-bus.pin.v1'
   };
 
+  /* 주소 뒤에 ?demo=1 을 붙이면 실제 DB 대신 샘플로 미리보기 */
+  function previewRequested() {
+    return /[?&]demo=1(?:&|$)/.test(String(window.location.search || ''));
+  }
+
   var state = {
-    mode: CFG.demoMode ? 'demo' : 'supabase',
+    mode: (CFG.demoMode || previewRequested()) ? 'demo' : 'supabase',
     config: null,
     pin: null,
     students: [],
     editingId: null,
     activeBus: 'red',
-    lastStudent: null
+    lastStudent: null,
+    configLoaded: false,
+    remoteConfigEmpty: false,
+    configError: null,
+    seeding: false
   };
 
   /* ---------------------------------------------------------------- util */
@@ -141,13 +151,21 @@
 
   function sbRequest(path, opts) {
     opts = opts || {};
+    var key = String(CFG.supabaseKey || '');
+    var headers = {
+      'apikey': key,
+      'Content-Type': 'application/json'
+    };
+    /* sb_publishable_... 새 공개 키는 apikey 헤더로만 인증합니다.
+       (Authorization: Bearer 를 붙이면 401 이 납니다)
+       예전 방식(eyJ... JWT) 키를 넣은 경우에만 Bearer 를 함께 보냅니다. */
+    if (key.indexOf('sb_publishable_') !== 0 && key.indexOf('sb_secret_') !== 0) {
+      headers['Authorization'] = 'Bearer ' + key;
+    }
+
     return fetch(sbBase() + path, {
       method: opts.method || 'GET',
-      headers: {
-        'apikey': CFG.supabaseKey,
-        'Authorization': 'Bearer ' + CFG.supabaseKey,
-        'Content-Type': 'application/json'
-      },
+      headers: headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined
     }).then(function (res) {
       return res.text().then(function (text) {
@@ -157,6 +175,7 @@
           var d = data || {};
           var err = new Error(d.message || d.hint || d.details || ('HTTP ' + res.status));
           err.status = res.status;
+          err.code = d.code || '';
           err.payload = data;
           throw err;
         }
@@ -169,13 +188,48 @@
     return sbRequest('/rest/v1/rpc/' + fn, { method: 'POST', body: args || {} });
   }
 
+  /* --------------------------------------------------------- 오류 안내문 */
+  function errText(err) {
+    return String((err && (err.message || err.hint || err.details)) || '');
+  }
+  function isKeyInvalid(err) {
+    return !!err && err.status === 401 && /api key/i.test(errText(err));
+  }
+  function isSetupMissing(err) {
+    if (!err) return false;
+    if (/PGRST20[25]/i.test(String(err.code || ''))) return true;
+    return /could not find the (function|table)|schema cache|undefined (table|function)|does not exist/i.test(errText(err));
+  }
+  function isNetworkError(err) {
+    return /failed to fetch|networkerror|load failed|network request failed/i.test(errText(err));
+  }
+
+  function friendlyError(err) {
+    if (isKeyInvalid(err)) return 'Supabase 키가 맞지 않아요. js/config.js의 supabaseKey 값을 확인해 주세요.';
+    if (isSetupMissing(err)) return '아직 Supabase 준비(SQL 실행)가 끝나지 않았어요. supabase_bus_setup.sql을 실행한 뒤 다시 시도해 주세요.';
+    if (isNetworkError(err)) return '인터넷 연결을 확인해 주세요.';
+    var m = errText(err) || '알 수 없는 오류';
+    if (/BAD_PIN/i.test(m)) return '비밀번호가 맞지 않아요.';
+    if (/TOO_MANY_TRIES/i.test(m)) return '비밀번호를 여러 번 틀렸어요. 10분 뒤에 다시 시도해 주세요.';
+    if (/WEAK_PIN/i.test(m)) return '새 비밀번호는 6자리 이상이어야 해요.';
+    return m;
+  }
+
   function loadRemoteConfig() {
     return sbRequest('/rest/v1/bus_config?id=eq.main&select=routes,stops,escorts')
       .then(function (rows) {
         var row = rows && rows[0];
+        state.configLoaded = true;
+        state.configError = null;
+        state.remoteConfigEmpty = !row || !row.routes || !Object.keys(row.routes).length;
         state.config = mergeConfig(DEFAULTS, row || null);
+        if ($('admin-app') && !$('admin-app').hidden) { updateSeedBox(); renderBusChips(); renderRoutes(); }
+        maybeSeedConfig();
       })
       .catch(function (err) {
+        state.configLoaded = false;
+        state.remoteConfigEmpty = false;
+        state.configError = err;
         console.warn('[bus] 원격 설정을 불러오지 못해 기본 노선으로 표시합니다.', err);
       });
   }
@@ -248,6 +302,7 @@
       }
       return Store.listStudents(pin).then(function () { return true; })
         .catch(function (err) {
+          if (isKeyInvalid(err) || isSetupMissing(err)) throw err; /* 안내가 필요한 연결 오류 */
           if (err && (err.status === 400 || err.status === 401 || err.status === 403)) return false;
           throw err;
         });
@@ -316,10 +371,14 @@
       btn.textContent = '조회하기';
       console.error('[bus] 조회 실패', err);
       var m = '조회 중 문제가 생겼어요. 잠시 후 다시 시도해 주세요.';
-      if (err && err.status === 401) {
+      if (isKeyInvalid(err)) {
+        m = '지금은 명단 조회를 할 수 없어요(연결 설정 확인 필요). 담임선생님께 알려 주세요.';
+      } else if (isSetupMissing(err)) {
+        m = '아직 명단 연결(Supabase SQL)이 완료되지 않았어요. 담임선생님께 알려 주세요.';
+      } else if (isNetworkError(err)) {
+        m = '인터넷 연결을 확인하고 다시 시도해 주세요.';
+      } else if (err && err.status === 401) {
         m = '지금은 명단 조회를 할 수 없어요. 담임선생님께 알려 주세요.';
-      } else if (err && (err.status === 404 || /function|schema cache|not find/i.test(err.message || ''))) {
-        m = '아직 명단 연결(Supabase SQL)이 완료되지 않았어요. 선생님께 알려 주세요.';
       }
       showFormMsg(m, 'err');
     });
@@ -475,7 +534,8 @@
       btn.disabled = false;
       btn.textContent = '들어가기';
       msg.hidden = false; msg.className = 'msg err';
-      msg.textContent = '확인하지 못했어요. ' + ((err && err.message) || '');
+      msg.textContent = friendlyError(err) +
+        (isSetupMissing(err) ? '\n(Supabase SQL Editor에서 supabase_bus_setup.sql 전체를 한 번 실행해 주세요.)' : '');
     });
   }
 
@@ -486,6 +546,54 @@
     loadStudents();
     renderBusChips();
     renderRoutes();
+    updateSeedBox();
+    maybeSeedConfig();
+  }
+
+  /* ---- 기본 노선 DB 초기화 ---- */
+  function showRouteMsg(text, kind) {
+    var el = $('route-msg');
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
+  }
+
+  function updateSeedBox() {
+    var box = $('route-seed-wrap');
+    if (!box) return;
+    box.hidden = !(state.mode === 'supabase' && state.remoteConfigEmpty);
+  }
+
+  /* DB에 노선이 하나도 없으면 관리자 로그인 직후 기본 노선을 자동 저장합니다. */
+  function maybeSeedConfig() {
+    if (state.mode !== 'supabase' || !state.pin) return;
+    if (!state.configLoaded || !state.remoteConfigEmpty) return;
+    seedDefaultConfig(false);
+  }
+
+  function seedDefaultConfig(manual) {
+    if (state.mode !== 'supabase') {
+      showRouteMsg('미리보기 모드에서는 이 브라우저에만 저장됩니다.', '');
+      return;
+    }
+    if (!state.pin) { showRouteMsg('관리자 비밀번호로 들어온 뒤 저장할 수 있어요.', 'err'); return; }
+    if (state.seeding) return;
+
+    state.seeding = true;
+    showRouteMsg('기본 노선 8대·정류장 사진 13장을 DB에 저장하는 중…', '');
+    Store.saveConfig(state.pin, DEFAULTS).then(function () {
+      state.seeding = false;
+      state.remoteConfigEmpty = false;
+      state.config = mergeConfig(DEFAULTS, null);
+      updateSeedBox();
+      renderBusChips();
+      renderRoutes();
+      showRouteMsg('기본 노선을 DB에 저장했어요. 이제 학부모 화면에도 노선이 보입니다.', 'ok');
+    }).catch(function (err) {
+      state.seeding = false;
+      showRouteMsg('기본 노선을 DB에 저장하지 못했어요. ' + friendlyError(err), 'err');
+    });
+    void manual;
   }
 
   /* ---- 유아 명단 ---- */
@@ -494,8 +602,7 @@
       state.students = list || [];
       renderStudents();
     }).catch(function (err) {
-      $('stu-list').innerHTML = '<p class="msg err">명단을 불러오지 못했어요. ' +
-        esc((err && err.message) || '') + '</p>';
+      $('stu-list').innerHTML = '<p class="msg err">명단을 불러오지 못했어요. ' + esc(friendlyError(err)) + '</p>';
     });
   }
 
@@ -521,7 +628,7 @@
         '<button class="btn" type="button" data-del="' + esc(s.id) + '">삭제</button></div>';
       html += '</div>';
     });
-    if (!list.length) html = '<p class="hint">등록된 유아가 없습니다. [+ 추가]나 [CSV 일괄 등록]으로 시작하세요.</p>';
+    if (!list.length) html = '<p class="hint">등록된 유아가 없습니다. [+ 추가]나 [엑셀·CSV 일괄 등록]으로 시작하세요.</p>';
 
     $('stu-list').innerHTML = html;
     $('stu-count').textContent = '전체 ' + state.students.length + '명';
@@ -601,101 +708,143 @@
     });
   }
 
-  /* ---- CSV ---- */
-  function parseCSV(text) {
-    var rows = [], row = [], cur = '', q = false, i, ch;
-    text = String(text).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-    for (i = 0; i < text.length; i++) {
-      ch = text.charAt(i);
-      if (q) {
-        if (ch === '"') {
-          if (text.charAt(i + 1) === '"') { cur += '"'; i++; }
-          else q = false;
-        } else cur += ch;
-      } else {
-        if (ch === '"') q = true;
-        else if (ch === ',' || ch === '\t') { row.push(cur); cur = ''; }
-        else if (ch === '\n') { row.push(cur); rows.push(row); row = []; cur = ''; }
-        else cur += ch;
-      }
-    }
-    if (cur !== '' || row.length) { row.push(cur); rows.push(row); }
-    return rows.filter(function (r) {
-      return r.join('').replace(/\s/g, '') !== '';
-    });
+  /* ---- 엑셀 / CSV 일괄 등록 ---- */
+  function showCsvMsg(text, kind) {
+    var el = $('csv-msg');
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
   }
 
-  function csvToStudents(text) {
-    var rows = parseCSV(text);
-    if (!rows.length) return { list: [], errors: ['내용이 비어 있어요.'] };
+  function csvCell(v) {
+    v = String(v == null ? '' : v);
+    return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  }
 
-    var head = rows[0].map(function (c) { return norm(c); });
-    var isHeader = head.join('').indexOf('이름') >= 0;
-    var idx = { name: 0, birth: 1, cls: 2, amBus: 3, amStop: 4, pmBus: 5, pmStop: 6 };
+  /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
+  function ensureXlsx(cb) {
+    if (window.XLSX) { cb(true); return; }
+    var sources = ['vendor/xlsx.full.min.js?v=20261203e', CFG.xlsxCdn];
+    var i = 0;
+    function next() {
+      if (window.XLSX) { cb(true); return; }
+      if (i >= sources.length || !sources[i]) { cb(false); return; }
+      var s = document.createElement('script');
+      s.src = sources[i++];
+      s.onload = function () { if (window.XLSX) cb(true); else next(); };
+      s.onerror = function () { if (s.parentNode) s.parentNode.removeChild(s); next(); };
+      document.head.appendChild(s);
+    }
+    next();
+  }
 
-    if (isHeader) {
-      for (var i = 0; i < head.length; i++) {
-        var h = head[i];
-        if (h.indexOf('이름') >= 0) idx.name = i;
-        else if (h.indexOf('생년') >= 0) idx.birth = i;
-        else if (h.indexOf('반') >= 0) idx.cls = i;
-        else if (h.indexOf('등원차') >= 0) idx.amBus = i;
-        else if (h.indexOf('등원정') >= 0 || h.indexOf('등원장소') >= 0) idx.amStop = i;
-        else if (h.indexOf('하원차') >= 0) idx.pmBus = i;
-        else if (h.indexOf('하원정') >= 0 || h.indexOf('하원장소') >= 0) idx.pmStop = i;
+  function parseOpts() {
+    return {
+      resolveBus: function (name) {
+        var b = busByName(name);
+        return b ? b.id : '';
+      },
+      isIndividual: isIndividual,
+      nameOf: function (id) { return getBus(id).name; },
+      findStop: function (busId, period, stopName) {
+        return !!findStopEntry(routeOf(busId, period), stopName);
       }
-      rows = rows.slice(1);
+    };
+  }
+
+  /* 엑셀에서 저장한 CSV 는 CP949(euc-kr)일 때가 많아 두 가지로 읽어 봅니다. */
+  function decodeText(buf) {
+    var text = '';
+    if (window.TextDecoder) {
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
+      } catch (e) {
+        try { text = new TextDecoder('euc-kr').decode(buf); }
+        catch (e2) { text = new TextDecoder('utf-8').decode(buf); }
+      }
+    } else {
+      text = new TextDecoder ? new TextDecoder('utf-8').decode(buf) : String(buf);
+    }
+    return String(text).replace(/^\uFEFF/, '');
+  }
+
+  function pickSheetRows(wb) {
+    var names = wb.SheetNames || [];
+    var best = null, bestHeader = false, bestCount = 0, i, ws, rows, hasHead;
+    for (i = 0; i < names.length; i++) {
+      ws = wb.Sheets[names[i]];
+      if (!ws) continue;
+      rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false });
+      if (!rows || !rows.length) continue;
+      hasHead = P.hasHeader(rows);
+      if (hasHead && !bestHeader) { best = rows; bestHeader = true; bestCount = rows.length; }
+      else if (!bestHeader && rows.length > bestCount) { best = rows; bestCount = rows.length; }
+    }
+    return best || [];
+  }
+
+  function applyRowsToTextarea(rows, fileName) {
+    var res = P.parseRows(rows, parseOpts());
+    if (!res.list.length) {
+      showCsvMsg(res.errors.length
+        ? res.errors.slice(0, 8).join('\n')
+        : '등록할 유아를 찾지 못했어요. 머리글과 내용을 확인해 주세요.', 'err');
+      return;
+    }
+    $('csv-text').value = P.toCSV(res.list, function (id) { return getBus(id).name; });
+    var text = (fileName ? '“' + fileName + '”에서 ' : '') + res.list.length + '명을 읽었어요.\n' +
+      '아래 내용을 확인한 뒤 [일괄 등록하기]를 눌러 주세요.';
+    if (res.errors.length) text += '\n건너뛴 줄 ' + res.errors.length + '건: ' + res.errors.slice(0, 3).join(' / ');
+    if (res.warnings.length) text += '\n확인할 점 ' + res.warnings.length + '건: ' + res.warnings.slice(0, 3).join(' / ');
+    showCsvMsg(text, (res.errors.length || res.warnings.length) ? '' : 'ok');
+  }
+
+  function handleUploadFile(file) {
+    var name = String(file.name || '').toLowerCase();
+    var isCsv = /\.(csv|txt)$/.test(name);
+    var isXls = /\.(xlsx|xls|xlsm)$/.test(name);
+    if (!isCsv && !isXls) {
+      showCsvMsg('엑셀(.xlsx, .xls) 또는 CSV 파일만 올릴 수 있어요.', 'err');
+      return;
     }
 
-    var list = [], errors = [];
-    rows.forEach(function (r, n) {
-      var line = n + (isHeader ? 2 : 1);
-      var name = (r[idx.name] || '').trim();
-      var birth = digits(r[idx.birth] || '');
-      if (!name && !birth) return;
-      if (!name) { errors.push(line + '번째 줄: 이름이 없어요.'); return; }
-      if (birth.length !== 6) { errors.push(line + '번째 줄(' + name + '): 생년월일 6자리가 아니에요.'); return; }
+    showCsvMsg('파일을 읽는 중…', '');
+    var reader = new FileReader();
+    reader.onload = function () {
+      var buf = reader.result;
 
-      var amBusRaw = (r[idx.amBus] || '').trim();
-      var pmBusRaw = (r[idx.pmBus] || '').trim();
-      var amBus = isIndividual(amBusRaw) ? '' : (busByName(amBusRaw) || {}).id;
-      var pmBus = isIndividual(pmBusRaw) ? '' : (busByName(pmBusRaw) || {}).id;
-      if (!isIndividual(amBusRaw) && !amBus) { errors.push(line + '번째 줄(' + name + '): 등원차량 "' + amBusRaw + '"을(를) 알 수 없어요.'); return; }
-      if (!isIndividual(pmBusRaw) && !pmBus) { errors.push(line + '번째 줄(' + name + '): 하원차량 "' + pmBusRaw + '"을(를) 알 수 없어요.'); return; }
+      if (isCsv) {
+        try {
+          applyRowsToTextarea(P.rowsFromText(decodeText(buf)), file.name);
+        } catch (e) {
+          console.error('[bus] CSV 읽기 실패', e);
+          showCsvMsg('CSV 파일을 읽지 못했어요. 내용을 복사해 붙여넣어 주세요.', 'err');
+        }
+        return;
+      }
 
-      list.push({
-        id: 'stu-' + Date.now() + '-' + n,
-        name: name,
-        birth: birth,
-        class_name: (r[idx.cls] || '').trim(),
-        am_bus: amBus || '',
-        am_stop: amBus ? (r[idx.amStop] || '').trim() : '',
-        pm_bus: pmBus || '',
-        pm_stop: pmBus ? (r[idx.pmStop] || '').trim() : ''
+      ensureXlsx(function (ok) {
+        if (!ok) {
+          showCsvMsg('엑셀 파일을 읽는 기능을 불러오지 못했어요(오프라인).\n' +
+            '엑셀에서 [다른 이름으로 저장 → CSV]로 저장해 올리시거나, 내용을 복사해 붙여넣어 주세요.', 'err');
+          return;
+        }
+        try {
+          var wb = window.XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: true });
+          var rows = pickSheetRows(wb);
+          if (!rows.length) { showCsvMsg('파일 안에서 표를 찾지 못했어요.', 'err'); return; }
+          applyRowsToTextarea(rows, file.name);
+        } catch (e) {
+          console.error('[bus] 엑셀 읽기 실패', e);
+          showCsvMsg('엑셀 파일을 읽지 못했어요. 파일이 열리는지 확인하거나 CSV로 저장해 다시 시도해 주세요.', 'err');
+        }
       });
-    });
-
-    return { list: list, errors: errors };
+    };
+    reader.onerror = function () { showCsvMsg('파일을 읽지 못했어요.', 'err'); };
+    reader.readAsArrayBuffer(file);
   }
 
-  function csvTemplate() {
-    var rows = [
-      ['이름', '생년월일', '반', '등원차량', '등원정류장', '하원차량', '하원정류장'],
-      ['김민준', '220315', '꿈도담4반', '노랑차', '글로벌파크베르디움', '노랑차', '글로벌파크베르디움'],
-      ['이서연', '220714', '꿈나래3반', '초록차', '센트럴시티', '초록차', '파크에비뉴/퍼스트파크15'],
-      ['박도윤', '211128', '꿈도담4반', '파랑차', '풍림아이원2·3', '개별', '']
-    ];
-    var csv = rows.map(function (r) {
-      return r.map(function (c) {
-        c = String(c);
-        return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c;
-      }).join(',');
-    }).join('\r\n');
-    download("\uFEFF" + csv, '통학차량_명단_양식.csv', 'text/csv;charset=utf-8');
-  }
-
-  function download(text, filename, mime) {
-    var blob = new Blob([text], { type: mime || 'application/octet-stream' });
+  function downloadBlob(blob, filename) {
     var url = URL.createObjectURL(blob);
     var a = document.createElement('a');
     a.href = url;
@@ -706,23 +855,64 @@
     window.setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
   }
 
+  function downloadText(text, filename, mime) {
+    downloadBlob(new Blob([text], { type: mime || 'application/octet-stream' }), filename);
+  }
+
+  /* 엑셀 양식(.xlsx) 내려받기 — 라이브러리가 없으면 CSV 양식으로 대신합니다. */
+  function downloadTemplate() {
+    var rows = P.templateRows();
+    ensureXlsx(function (ok) {
+      if (!ok) {
+        var csv = rows.map(function (r) { return r.map(csvCell).join(','); }).join('\r\n');
+        downloadText('\uFEFF' + csv, '통학차량_명단_양식.csv', 'text/csv;charset=utf-8');
+        showCsvMsg('엑셀 기능을 불러오지 못해 CSV 양식으로 내려받았어요. 엑셀에서 열어 쓰실 수 있습니다.', '');
+        return;
+      }
+      try {
+        var ws = window.XLSX.utils.aoa_to_sheet(rows);
+        ws['!cols'] = [{ wch: 11 }, { wch: 14 }, { wch: 13 }, { wch: 10 }, { wch: 28 }, { wch: 10 }, { wch: 28 }];
+        var wb = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(wb, ws, '유아명단');
+        var out = window.XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        downloadBlob(new Blob([out], {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        }), '통학차량_명단_양식.xlsx');
+        showCsvMsg('엑셀 양식을 내려받았어요. 둘째 줄 예시는 지우고 실제 명단을 적어 주세요.', 'ok');
+      } catch (e) {
+        console.error('[bus] 양식 만들기 실패', e);
+        showCsvMsg('양식을 만들지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+      }
+    });
+  }
+
   function applyCsv() {
-    var res = csvToStudents($('csv-text').value);
-    var msg = $('csv-msg');
+    var res = P.parseRows(P.rowsFromText($('csv-text').value), parseOpts());
     if (!res.list.length) {
-      msg.hidden = false; msg.className = 'msg err';
-      msg.textContent = res.errors.length ? res.errors.slice(0, 6).join('\n') : '등록할 행이 없어요.';
+      showCsvMsg(res.errors.length
+        ? res.errors.slice(0, 8).join('\n')
+        : '등록할 행이 없어요. 머리글과 내용을 확인해 주세요.', 'err');
       return;
     }
+
+    var btn = $('csv-apply');
+    btn.disabled = true;
+    btn.textContent = '등록 중…';
+
     Store.bulkSave(state.pin, res.list).then(function () {
-      msg.hidden = false; msg.className = 'msg ok';
-      msg.textContent = res.list.length + '명을 등록했어요.' +
-        (res.errors.length ? ' (건너뜀 ' + res.errors.length + '건: ' + res.errors.slice(0, 3).join(' / ') + ')' : '');
+      btn.disabled = false;
+      btn.textContent = '일괄 등록하기';
+      var text = res.list.length + '명을 등록했어요.';
+      if (res.errors.length) text += '\n건너뛴 줄 ' + res.errors.length + '건: ' + res.errors.slice(0, 3).join(' / ');
+      if (res.warnings.length) text += '\n확인할 점 ' + res.warnings.slice(0, 4).join(' / ');
+      showCsvMsg(text, (res.errors.length || res.warnings.length) ? '' : 'ok');
       $('csv-text').value = '';
+      $('csv-file').value = '';
       loadStudents();
     }).catch(function (err) {
-      msg.hidden = false; msg.className = 'msg err';
-      msg.textContent = '등록하지 못했어요. ' + ((err && err.message) || '');
+      btn.disabled = false;
+      btn.textContent = '일괄 등록하기';
+      showCsvMsg('등록하지 못했어요. ' + friendlyError(err), 'err');
     });
   }
 
@@ -814,12 +1004,14 @@
     collectRoutesFromDOM();
     var msg = $('route-msg');
     Store.saveConfig(state.pin, state.config).then(function () {
+      state.remoteConfigEmpty = false;
+      updateSeedBox();
       msg.hidden = false; msg.className = 'msg ok';
       msg.textContent = '저장했어요.';
       renderRoutes();
     }).catch(function (err) {
       msg.hidden = false; msg.className = 'msg err';
-      msg.textContent = '저장하지 못했어요. ' + ((err && err.message) || '');
+      msg.textContent = '저장하지 못했어요. ' + friendlyError(err);
     });
   }
 
@@ -886,7 +1078,7 @@
     var msg = $('ping-msg');
     if (state.mode === 'demo') {
       msg.hidden = false; msg.className = 'msg';
-      msg.textContent = '미리보기 모드에서는 연결하지 않습니다. js/config.js의 demoMode를 false로 바꾸면 실제 명단에 연결됩니다.';
+      msg.textContent = '미리보기 모드에서는 연결하지 않습니다. (실제 화면은 주소에서 ?demo=1 을 빼면 열립니다)'; 
       return;
     }
     msg.hidden = false; msg.className = 'msg';
@@ -894,19 +1086,24 @@
     sbRequest('/rest/v1/bus_config?id=eq.main&select=updated_at')
       .then(function (rows) {
         msg.className = 'msg ok';
-        msg.textContent = '연결됨. 설정 ' + (rows && rows[0] && rows[0].updated_at ? rows[0].updated_at : '기본값') ;
+        if (!rows || !rows[0]) {
+          msg.textContent = '연결됐지만 DB에 노선이 아직 없어요. 차량·노선 탭에서 [기본 노선 DB에 초기 저장]을 눌러 주세요.';
+          state.remoteConfigEmpty = true;
+          updateSeedBox();
+          return;
+        }
+        msg.textContent = '연결됨. 설정 ' + (rows[0].updated_at || '기본값');
       })
       .catch(function (err) {
         msg.className = 'msg err';
-        msg.textContent = '연결 실패: ' + ((err && err.message) || '알 수 없는 오류') +
-          ' — Supabase에서 supabase_bus_setup.sql을 실행했는지 확인해 주세요.';
+        msg.textContent = '연결 실패: ' + friendlyError(err);
       });
   }
 
   function exportJSON() {
     var data = { version: CFG.appVersion, exported_at: new Date().toISOString(), config: state.config };
     if (state.students && state.students.length) data.students = state.students;
-    download(JSON.stringify(data, null, 2), 'kkum-bus-backup-' + Date.now() + '.json', 'application/json');
+    downloadText(JSON.stringify(data, null, 2), 'kkum-bus-backup-' + Date.now() + '.json', 'application/json');
   }
 
   function importJSON(file) {
@@ -1031,17 +1228,17 @@
 
     $('csv-toggle').addEventListener('click', function () {
       $('csv-panel').hidden = !$('csv-panel').hidden;
+      if (!$('csv-panel').hidden) ensureXlsx(function () {}); /* 미리 불러 둠 */
     });
     $('csv-cancel').addEventListener('click', function () { $('csv-panel').hidden = true; });
-    $('csv-template').addEventListener('click', csvTemplate);
+    $('csv-template').addEventListener('click', downloadTemplate);
     $('csv-apply').addEventListener('click', applyCsv);
     $('csv-file').addEventListener('change', function () {
       var f = this.files && this.files[0];
       if (!f) return;
-      var reader = new FileReader();
-      reader.onload = function () { $('csv-text').value = String(reader.result); };
-      reader.readAsText(f, 'UTF-8');
+      handleUploadFile(f);
     });
+    $('route-seed').addEventListener('click', function () { seedDefaultConfig(true); });
 
     $('bus-chips').addEventListener('click', function (e) {
       var t = e.target;
@@ -1120,6 +1317,10 @@
     $('app-ver').textContent = CFG.appVersion || '';
     if (state.mode === 'demo') {
       $('demo-bar').hidden = false;
+      if (previewRequested() && !CFG.demoMode) {
+        var label = $('demo-bar').querySelector('span');
+        if (label) label.textContent = '미리보기 · 샘플 데이터로 보입니다';
+      }
       state.students = readLS(LS.students, DEMO_SEED);
       if (!readLS(LS.students, null)) writeLS(LS.students, state.students);
       state.config = mergeConfig(DEFAULTS, readLS(LS.config, null));

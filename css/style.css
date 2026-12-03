@@ -159,6 +159,7 @@ select.input {
   margin: 4px 0 10px; padding: 10px 12px;
   border-radius: 10px; font-size: 13.5px; font-weight: 600;
   background: #F1F5FB; color: var(--ink-2);
+  white-space: pre-line;
 }
 .msg.err { background: #FDEEEC; color: #B3261E; }
 .msg.ok { background: #E9F7F1; color: var(--ok); }
@@ -359,6 +360,16 @@ select.input {
 .grid2 .field { margin-bottom: 10px; }
 .grid2 select.input, .grid2 input.input { font-size: 14.5px; min-height: 46px; padding-top: 10px; padding-bottom: 10px; }
 .file-label { position: relative; overflow: hidden; }
+
+.seed-box {
+  margin-top: 12px; padding: 12px 14px; border-radius: 12px;
+  background: #FFF7E6; border: 1px solid #F2DFB2;
+}
+.seed-box .hint { margin-top: 0; color: #8A6A1F; }
+@media (prefers-color-scheme: dark) {
+  .seed-box { background: #3A2F16; border-color: #5B4A22; }
+  .seed-box .hint { color: #E8C877; }
+}
 
 .sub-title { margin: 18px 0 8px; font-size: 14px; font-weight: 800; color: var(--ink-2); }
 
