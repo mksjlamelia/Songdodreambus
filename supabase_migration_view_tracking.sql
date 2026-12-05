@@ -122,7 +122,8 @@ grant execute on function public.admin_list_students(text)      to anon, authent
 --     select name, class_name, coalesce(view_count, 0) as 조회횟수, last_viewed_at
 --       from public.bus_students order by class_name, name;
 --
---  ② 조회 기록이 쌓이는지 (본인 자녀 이름+생년월일로 한 번만 확인)
---     select public.lookup_bus_student('김민준', '220315');
+--  ② 조회 기록이 쌓이는지 (원아 한 명의 실제 이름·생년월일 6자리로 한 번만 확인)
+--     select public.lookup_bus_student('원아이름', '220101');   -- ← 실제 원아 이름·생년월일 6자리로 바꿔 실행
 --     → 다시 ①의 두 번째 쿼리를 실행하면 그 원아의 조회횟수가 1 늘어 있습니다.
+--     (이 확인도 실제 조회 1회로 기록되니, 나중에 그 원아의 조회횟수가 1 더 높게 보여도 그대로 두시면 됩니다.)
 -- =========================================================================
