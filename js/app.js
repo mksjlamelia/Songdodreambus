@@ -37,7 +37,8 @@
     seeding: false,
     routePreview: null,
     photoUndo: null,
-    photoBusy: false
+    photoBusy: false,
+    stuFilter: 'all'   /* 유아 명단 필터: all | none(미조회) | done(조회 완료) */
   };
 
   /* ---------------------------------------------------------------- util */
@@ -100,6 +101,33 @@
   function normalizeTime(v) {
     if (P && P.normalizeTime) return P.normalizeTime(v);
     return String(v == null ? '' : v).trim();
+  }
+
+  /* ------------------------------------------------------ 조회 확인 기록 */
+  /* 아직 Supabase 에 view_count 컬럼을 넣기 전(마이그레이션 SQL 실행 전)에도
+     명단이 깨지지 않도록 항상 0 / null 로 안전하게 다룹니다. */
+  function viewCountOf(stu) {
+    var n = parseInt(stu && stu.view_count, 10);
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+  function viewedAtOf(stu) {
+    var v = stu && stu.last_viewed_at;
+    if (!v) return null;
+    var d = new Date(v);
+    return isNaN(d.getTime()) ? null : d;
+  }
+  function p2(n) { return (n < 10 ? '0' : '') + n; }
+  /* ISO 문자열 -> MM/DD HH:MM (이 기기 시간대) */
+  function fmtViewedAt(stu) {
+    var d = viewedAtOf(stu);
+    if (!d) return '';
+    return p2(d.getMonth() + 1) + '/' + p2(d.getDate()) + ' ' + p2(d.getHours()) + ':' + p2(d.getMinutes());
+  }
+  function viewBadgeHTML(stu) {
+    var n = viewCountOf(stu);
+    if (!n) return '<span class="view-badge is-none">미조회</span>';
+    var at = fmtViewedAt(stu);
+    return '<span class="view-badge is-done">조회 ' + n + '회' + (at ? ' (' + esc(at) + ')' : '') + '</span>';
   }
 
   /* --------------------------------------------------------------- config */
@@ -265,9 +293,18 @@
       if (state.mode === 'demo') {
         var i, found = false;
         for (i = 0; i < state.students.length; i++) {
-          if (state.students[i].id === stu.id) { state.students[i] = stu; found = true; }
+          if (state.students[i].id === stu.id) {
+            /* 수정해도 조회 기록은 남겨 둡니다. */
+            stu.view_count = viewCountOf(state.students[i]);
+            stu.last_viewed_at = state.students[i].last_viewed_at || null;
+            state.students[i] = stu;
+            found = true;
+          }
         }
-        if (!found) state.students.push(stu);
+        if (!found) {
+          stu.view_count = viewCountOf(stu);
+          state.students.push(stu);
+        }
         writeLS(LS.students, state.students);
         return Promise.resolve({ ok: true });
       }
@@ -290,8 +327,17 @@
             if (norm(merged[j].name) === norm(list[i].name) &&
                 digits(merged[j].birth).slice(-6) === digits(list[i].birth).slice(-6)) { hit = j; break; }
           }
-          if (hit >= 0) { list[i].id = merged[hit].id; merged[hit] = list[i]; }
-          else merged.push(list[i]);
+          if (hit >= 0) {
+            list[i].id = merged[hit].id;
+            /* 명단을 다시 올려도 그 원아의 조회 기록(횟수·시각)은 유지합니다. */
+            list[i].view_count = viewCountOf(merged[hit]);
+            list[i].last_viewed_at = merged[hit].last_viewed_at || null;
+            merged[hit] = list[i];
+          } else {
+            list[i].view_count = 0;
+            list[i].last_viewed_at = null;
+            merged.push(list[i]);
+          }
         }
         state.students = merged;
         writeLS(LS.students, state.students);
@@ -366,6 +412,12 @@
         for (i = 0; i < state.students.length; i++) {
           var s = state.students[i];
           if (norm(s.name) === norm(name) && digits(s.birth).slice(-6) === birth) { hit = s; break; }
+        }
+        /* 데모(미리보기)에서도 실제 DB 처럼 조회 횟수·마지막 조회 시각을 남깁니다. */
+        if (hit) {
+          hit.view_count = viewCountOf(hit) + 1;
+          hit.last_viewed_at = new Date().toISOString();
+          writeLS(LS.students, state.students);
         }
         resolve(hit);
       });
@@ -635,7 +687,31 @@
 
   function renderStudents() {
     var q = norm($('stu-search').value);
-    var list = state.students.filter(function (s) {
+    var all = state.students || [];
+
+    /* ---- 조회 현황 요약 (검색·필터와 무관하게 전체 기준) ---- */
+    var doneCount = 0;
+    all.forEach(function (s) { if (viewCountOf(s)) doneCount++; });
+    var noneCount = all.length - doneCount;
+    var pct = all.length ? Math.round(doneCount / all.length * 100) : 0;
+
+    $('view-summary-text').textContent = doneCount + ' / ' + all.length + '명 (' + pct + '%)';
+    $('view-bar-fill').style.width = pct + '%';
+    var bar = $('view-bar');
+    bar.setAttribute('aria-valuenow', String(pct));
+    bar.setAttribute('aria-valuetext', all.length + '명 중 ' + doneCount + '명 조회');
+    $('cnt-all').textContent = all.length;
+    $('cnt-none').textContent = noneCount;
+    $('cnt-done').textContent = doneCount;
+
+    var filter = state.stuFilter || 'all';
+    Array.prototype.forEach.call(document.querySelectorAll('#stu-filters .view-filter'), function (b) {
+      b.className = 'view-filter' + (b.getAttribute('data-filter') === filter ? ' is-on' : '');
+    });
+
+    var list = all.filter(function (s) {
+      if (filter === 'none' && viewCountOf(s)) return false;
+      if (filter === 'done' && !viewCountOf(s)) return false;
       return !q || norm(s.name).indexOf(q) >= 0 || norm(s.class_name).indexOf(q) >= 0;
     });
 
@@ -648,17 +724,25 @@
       html += '<div class="stu-item">';
       html += '<div class="stu-line1"><span class="stu-name">' + esc(s.name) + '</span>' +
         '<span class="stu-meta">' + esc(s.birth) + '</span>' +
-        (s.class_name ? '<span class="stu-meta">' + esc(s.class_name) + '</span>' : '') + '</div>';
+        (s.class_name ? '<span class="stu-meta">' + esc(s.class_name) + '</span>' : '') +
+        viewBadgeHTML(s) + '</div>';
       html += '<div class="stu-line2">등원 ' + esc(am) + '<br>하원 ' + esc(pm) + '</div>';
       html += '<div class="stu-actions">' +
         '<button class="btn" type="button" data-edit="' + esc(s.id) + '">수정</button>' +
         '<button class="btn" type="button" data-del="' + esc(s.id) + '">삭제</button></div>';
       html += '</div>';
     });
-    if (!list.length) html = '<p class="hint">등록된 유아가 없습니다. [+ 추가]나 [엑셀·CSV 일괄 등록]으로 시작하세요.</p>';
+    if (!list.length) {
+      if (filter === 'none' && all.length) html = '<p class="hint">미조회 원아가 없습니다. 모든 원아가 조회를 마쳤어요.</p>';
+      else if (filter === 'done') html = '<p class="hint">아직 조회한 원아가 없습니다. 학부모님이 링크로 조회하면 여기에 표시됩니다.</p>';
+      else if (!all.length) html = '<p class="hint">등록된 유아가 없습니다. [+ 추가]나 [엑셀·CSV 일괄 등록]으로 시작하세요.</p>';
+      else html = '<p class="hint">찾는 원아가 없습니다. 이름을 다시 확인해 주세요.</p>';
+    }
 
     $('stu-list').innerHTML = html;
-    $('stu-count').textContent = '전체 ' + state.students.length + '명';
+    var countText = '전체 ' + all.length + '명 · 조회 ' + doneCount + '명 · 미조회 ' + noneCount + '명';
+    if (list.length !== all.length) countText += ' · 지금 보이는 ' + list.length + '명';
+    $('stu-count').textContent = countText;
   }
 
   function busOptions(selected, period) {
@@ -760,7 +844,7 @@
   /* SheetJS 는 필요할 때만 불러옵니다(내장 파일 우선, 없으면 CDN). */
   function ensureXlsx(cb) {
     if (window.XLSX) { cb(true); return; }
-    var sources = ['vendor/xlsx.full.min.js?v=20261204c', CFG.xlsxCdn];
+    var sources = ['vendor/xlsx.full.min.js?v=20261205a', CFG.xlsxCdn];
     var i = 0;
     function next() {
       if (window.XLSX) { cb(true); return; }
@@ -1656,6 +1740,19 @@
     });
 
     $('stu-search').addEventListener('input', renderStudents);
+    $('stu-filters').addEventListener('click', function (e) {
+      var t = e.target;
+      while (t && t !== this && !(t.getAttribute && t.getAttribute('data-filter'))) t = t.parentNode;
+      if (!t || t === this) return;
+      state.stuFilter = t.getAttribute('data-filter') || 'all';
+      renderStudents();
+    });
+    $('view-refresh').addEventListener('click', function () {
+      var btn = this;
+      btn.disabled = true;
+      loadStudents();
+      window.setTimeout(function () { btn.disabled = false; }, 800);
+    });
     $('stu-add').addEventListener('click', function () { openEditor(null); });
     $('stu-save').addEventListener('click', saveStudentFromEditor);
     $('stu-cancel').addEventListener('click', function () { $('stu-editor').hidden = true; });
@@ -1800,6 +1897,9 @@
         if (label) label.textContent = '미리보기 · 샘플 데이터로 보입니다';
       }
       state.students = readLS(LS.students, DEMO_SEED);
+      if (!state.students || typeof state.students.slice !== 'function') state.students = clone(DEMO_SEED);
+      /* 예전에 저장된 데모 명단에 없던 조회 기록 칸을 0 으로 맞춥니다. */
+      state.students.forEach(function (s) { s.view_count = viewCountOf(s); });
       if (!readLS(LS.students, null)) writeLS(LS.students, state.students);
       state.config = mergeConfig(DEFAULTS, readLS(LS.config, null));
     } else {

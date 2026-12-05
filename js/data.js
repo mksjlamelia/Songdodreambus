@@ -213,13 +213,18 @@ window.BUS_DEFAULTS = {
 };
 
 /* 데모(미리보기)용 가상 원아 - 실제 명단 아님 */
+/* view_count / last_viewed_at 은 학부모 조회 확인 기록입니다(미리보기에서도 실제처럼 쌓입니다). */
 window.BUS_DEMO_STUDENTS = [
   { id: 'demo-1', name: '김민준', birth: '220315', class_name: '꿈도담4반',
-    am_bus: 'yellow', am_stop: '글로벌파크베르디움', pm_bus: 'yellow', pm_stop: '글로벌파크베르디움' },
+    am_bus: 'yellow', am_stop: '글로벌파크베르디움', pm_bus: 'yellow', pm_stop: '글로벌파크베르디움',
+    view_count: 0, last_viewed_at: null },
   { id: 'demo-2', name: '이서연', birth: '220714', class_name: '꿈나래3반',
-    am_bus: 'green', am_stop: '센트럴시티', pm_bus: 'green', pm_stop: '파크에비뉴/퍼스트파크15' },
+    am_bus: 'green', am_stop: '센트럴시티', pm_bus: 'green', pm_stop: '파크에비뉴/퍼스트파크15',
+    view_count: 0, last_viewed_at: null },
   { id: 'demo-3', name: '박도윤', birth: '211128', class_name: '꿈도담4반',
-    am_bus: 'blue', am_stop: '풍림아이원2·3', pm_bus: '', pm_stop: '' },
+    am_bus: 'blue', am_stop: '풍림아이원2·3', pm_bus: '', pm_stop: '',
+    view_count: 0, last_viewed_at: null },
   { id: 'demo-4', name: '최하윤', birth: '210309', class_name: '꿈도담4반',
-    am_bus: 'red', am_stop: '경인제일교회', pm_bus: '도보하원', pm_stop: '' }
+    am_bus: 'red', am_stop: '경인제일교회', pm_bus: '도보하원', pm_stop: '',
+    view_count: 0, last_viewed_at: null }
 ];

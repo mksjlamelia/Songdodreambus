@@ -361,6 +361,49 @@ select.input {
 .stu-actions { display: flex; gap: 6px; margin-top: 9px; }
 .stu-actions .btn { min-height: 38px; padding: 6px 12px; font-size: 12.5px; }
 
+/* ---------- 학부모 조회 현황 ---------- */
+.view-summary {
+  margin-bottom: 10px; padding: 12px 13px 11px;
+  background: #fff; border-radius: 14px;
+  box-shadow: 0 2px 8px rgba(22, 32, 46, 0.05);
+}
+.view-summary-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.view-summary-title { font-size: 13px; font-weight: 800; color: var(--ink-2); }
+.view-summary-right { display: inline-flex; align-items: center; gap: 7px; }
+.view-summary-value { font-size: 15px; font-weight: 800; color: var(--brand-2); }
+.view-refresh {
+  min-width: 32px; min-height: 32px; padding: 0 7px;
+  border-radius: 9px; border: 1.5px solid var(--line); background: #fff;
+  font-family: inherit; font-size: 15px; font-weight: 800; line-height: 1; color: var(--ink-2);
+}
+.view-refresh:disabled { opacity: 0.45; }
+.view-bar {
+  height: 9px; margin-top: 8px; border-radius: 999px;
+  background: #EDF1F7; overflow: hidden;
+}
+.view-bar-fill {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: linear-gradient(90deg, #2A5FA8, #1F63D6);
+  transition: width 0.35s ease;
+}
+.view-filters { display: flex; gap: 6px; margin-top: 10px; }
+.view-filter {
+  flex: 1 1 auto; min-height: 38px; padding: 6px 8px;
+  border-radius: 10px; border: 1.5px solid var(--line);
+  background: #fff; font-family: inherit; font-size: 12.5px; font-weight: 700; color: var(--ink-2);
+}
+.view-filter b { margin-left: 2px; font-size: 12px; font-weight: 800; color: var(--ink-3); }
+.view-filter.is-on { border-color: var(--brand-2); background: #EDF3FD; color: var(--ink); }
+.view-filter.is-on b { color: var(--brand-2); }
+
+.view-badge {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 800; white-space: nowrap;
+}
+.view-badge.is-done { background: #E9F7F1; color: var(--ok); }
+.view-badge.is-none { background: #FFF3E0; color: #A65A12; }
+
 .editor {
   background: #fff; border-radius: 14px; padding: 14px;
   box-shadow: 0 3px 12px rgba(22, 32, 46, 0.07);

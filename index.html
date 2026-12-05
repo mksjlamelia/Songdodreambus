@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1B3E6F">
 <meta name="format-detection" content="telephone=no">
 <title>통학차량 노선 조회 | 인천송도꿈유아학교</title>
-<link rel="stylesheet" href="css/style.css?v=20261204c">
+<link rel="stylesheet" href="css/style.css?v=20261205a">
 </head>
 <body>
 
@@ -91,6 +91,24 @@
 
       <!-- ① 유아 명단 -->
       <div id="tab-students" class="tab-panel">
+        <!-- 학부모 조회 현황 -->
+        <section id="view-summary" class="view-summary" aria-label="학부모 조회 현황">
+          <div class="view-summary-head">
+            <span class="view-summary-title">조회 현황</span>
+            <span class="view-summary-right">
+              <span id="view-summary-text" class="view-summary-value">0 / 0명 (0%)</span>
+              <button id="view-refresh" class="view-refresh" type="button" aria-label="명단·조회 현황 새로고침">↻</button>
+            </span>
+          </div>
+          <div id="view-bar" class="view-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"
+               aria-label="학부모 조회율"><span id="view-bar-fill" class="view-bar-fill"></span></div>
+          <div id="stu-filters" class="view-filters" role="group" aria-label="조회 상태로 걸러 보기">
+            <button class="view-filter is-on" type="button" data-filter="all">전체 <b id="cnt-all">0</b></button>
+            <button class="view-filter" type="button" data-filter="none">미조회 <b id="cnt-none">0</b></button>
+            <button class="view-filter" type="button" data-filter="done">조회 완료 <b id="cnt-done">0</b></button>
+          </div>
+        </section>
+
         <div class="toolbar">
           <input id="stu-search" class="input" type="search" placeholder="이름으로 찾기">
           <button id="stu-add" class="btn btn-sm btn-primary" type="button">+ 추가</button>
@@ -112,6 +130,9 @@
             생년월일은 <b>2022-05-14</b>, <b>220514</b>, 엑셀 날짜 셀 어느 쪽이든 됩니다.<br>
             차량을 안 타면 차량 칸에 <b>도보하원</b>, <b>도보등원</b>처럼 적거나 빈칸으로 두세요.
             (적은 말이 학부모 화면에 그대로 나옵니다)</p>
+          <p class="hint">같은 이름·생년월일의 원아는 새로 만들지 않고 수정하며,
+            이미 쌓인 <b>조회 기록(조회 횟수·마지막 조회 시각)</b>은 그대로 남습니다.
+            (엑셀 양식의 칸 구성은 이전과 같습니다)</p>
           <textarea id="csv-text" class="input textarea" rows="7"
                     placeholder="김민준,2022-05-14,꿈도담4반,노랑차,글로벌파크베르디움,노랑차,글로벌파크베르디움"></textarea>
           <p id="csv-msg" class="msg" hidden></p>
@@ -229,9 +250,9 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261204c"></script>
-<script src="js/data.js?v=20261204c"></script>
-<script src="js/parse.js?v=20261204c"></script>
-<script src="js/app.js?v=20261204c"></script>
+<script src="js/config.js?v=20261205a"></script>
+<script src="js/data.js?v=20261205a"></script>
+<script src="js/parse.js?v=20261205a"></script>
+<script src="js/app.js?v=20261205a"></script>
 </body>
 </html>

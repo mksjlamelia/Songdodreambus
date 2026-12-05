@@ -36,8 +36,15 @@ create table if not exists public.bus_students (
   am_stop       text not null default '',
   pm_bus        text not null default '',
   pm_stop       text not null default '',
-  updated_at    timestamptz not null default now()
+  updated_at    timestamptz not null default now(),
+  -- 학부모 조회 확인 기록 (학부모 화면에서 이름+생년월일로 조회될 때마다 쌓입니다)
+  view_count    integer not null default 0,
+  last_viewed_at timestamptz
 );
+
+-- 이미 만들어 둔 DB에도 조회 기록 컬럼을 더합니다. (기존 원아 행은 그대로 두고 0회로 시작)
+alter table public.bus_students add column if not exists view_count integer not null default 0;
+alter table public.bus_students add column if not exists last_viewed_at timestamptz;
 
 -- 관리자 비밀번호(해시)만 따로 보관 -> bus_config 는 공개해도 안전
 create table if not exists public.bus_admin (
@@ -132,6 +139,13 @@ begin
     return null;
   end if;
 
+  -- 조회 확인 기록: 학부모가 실제로 조회한 횟수와 마지막 조회 시각을 남깁니다.
+  -- (관리자 화면의 "조회 현황"에 쓰입니다. 원아 정보는 바꾸지 않습니다.)
+  update public.bus_students
+     set view_count     = coalesce(view_count, 0) + 1,
+         last_viewed_at = now()
+   where id = v_row.id;
+
   -- 생년월일 자체는 돌려주지 않습니다.
   return jsonb_build_object(
     'name',       v_row.name,
@@ -158,7 +172,22 @@ begin
     raise exception 'BAD_PIN: 비밀번호가 맞지 않습니다.';
   end if;
 
-  select coalesce(jsonb_agg(to_jsonb(s) order by s.class_name, s.name), '[]'::jsonb)
+  -- view_count / last_viewed_at 은 아직 컬럼이 없는 DB에서도 깨지지 않게 감싸서 돌려줍니다.
+  select coalesce(jsonb_agg(
+           jsonb_build_object(
+             'id',             s.id,
+             'name',           s.name,
+             'birth',          s.birth,
+             'class_name',     s.class_name,
+             'am_bus',         s.am_bus,
+             'am_stop',        s.am_stop,
+             'pm_bus',         s.pm_bus,
+             'pm_stop',        s.pm_stop,
+             'updated_at',     s.updated_at,
+             'view_count',     coalesce(s.view_count, 0),
+             'last_viewed_at', s.last_viewed_at
+           ) order by s.class_name, s.name
+         ), '[]'::jsonb)
     into v_rows
     from public.bus_students s;
 
