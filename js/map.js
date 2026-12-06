@@ -1,0 +1,577 @@
+/* =========================================================================
+   인천송도꿈유아학교 · 통학차량 8개 노선 지도
+   -------------------------------------------------------------------------
+   * 노선·시각·색상: js/data.js 의 BUS_DEFAULTS (없으면 Supabase bus_config)
+   * 정류장 좌표: js/stop_coords.js 의 BUS_STOP_COORDS
+   * 지도: Leaflet + OpenStreetMap / CARTO Voyager 타일
+   * 원아 명단(bus_students)은 읽지 않습니다. 노선 설정(bus_config)만 읽습니다.
+   * 인앱 브라우저 호환을 위해 ES5 문법(문자열 연결, function)으로 작성했습니다.
+   ========================================================================= */
+(function () {
+  'use strict';
+
+  var CFG = window.BUS_CONFIG || {};
+  var DEF = window.BUS_DEFAULTS || { buses: [], routes: {}, stops: {} };
+  var CO = window.BUS_STOP_COORDS || { stops: {}, alias: [] };
+
+  /* ---------------------------------------------------------------- util */
+  function $(id) { return document.getElementById(id); }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function clone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  /* 정류장 이름 비교용: 띄어쓰기·가운뎃점·쉼표·괄호 차이 무시 */
+  function normBase(s) {
+    return String(s == null ? '' : s).toLowerCase()
+      .replace(/\s+/g, '')
+      .replace(/[·ㆍ・.,\/\-()\[\]]/g, '');
+  }
+  /* 자주 다르게 적히는 표기 통일 (예: 리벤루스 ↔ 리벨루스) */
+  function applyAlias(v) {
+    var al = CO.alias || [], i, a, b;
+    for (i = 0; i < al.length; i++) {
+      a = String(al[i][0] || '').replace(/\s+/g, '');
+      b = String(al[i][1] || '').replace(/\s+/g, '');
+      if (a && v.indexOf(a) > -1) v = v.split(a).join(b);
+    }
+    return v;
+  }
+  function nk(s) { return applyAlias(normBase(s)); }
+
+  /* 밝은 색 위에는 어두운 글자 */
+  function inkDark(color) {
+    var m = String(color || '').match(/^#?([0-9a-f]{6})$/i);
+    if (!m) return false;
+    var n = parseInt(m[1], 16);
+    var r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+    function lin(c) { c /= 255; return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); }
+    var L = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+    return (L + 0.05) / 0.05 > 4.5;
+  }
+
+  function mergeConfig(base, saved) {
+    var out = clone(base);
+    if (!saved || typeof saved !== 'object') return out;
+    if (saved.routes && Object.keys(saved.routes).length) out.routes = saved.routes;
+    if (saved.stops) {
+      out.stops = out.stops || {};
+      for (var k in saved.stops) {
+        if (!Object.prototype.hasOwnProperty.call(saved.stops, k)) continue;
+        out.stops[k] = saved.stops[k] || { desc: '', photo: '' };
+      }
+    }
+    if (saved.buses && saved.buses.length === 8) out.buses = saved.buses;
+    return out;
+  }
+
+  /* ------------------------------------------------------- 좌표 찾기 색인 */
+  var CI = {};
+  (function () {
+    var s = CO.stops || {}, k;
+    for (k in s) {
+      if (!Object.prototype.hasOwnProperty.call(s, k)) continue;
+      if (typeof s[k].lat !== 'number' || typeof s[k].lng !== 'number') continue;
+      CI[nk(k)] = { name: k, lat: s[k].lat, lng: s[k].lng, place: s[k].place || '' };
+    }
+  })();
+  function coord(name) { return CI[nk(name)] || null; }
+
+  /* ----------------------------------------------------------------- 상태 */
+  var SC = CO.school || { name: DEF.school || '유치원', lat: 37.370479, lng: 126.661495 };
+  var state = {
+    period: 'am',
+    solo: null,      /* 한 대만 강조 */
+    off: {},         /* 지도에서 숨긴 차량 */
+    config: mergeConfig(DEF, null),
+    source: 'default',
+    missing: {}
+  };
+
+  var map = null;
+  var schoolMarker = null;
+  var busMarkers = {};   /* busId -> { 정류장이름: marker } */
+  var stopRows = {};     /* 정류장이름 -> [{bus,time,idx}] (등·하원 현재 시간대 전체) */
+
+  function busById(id) {
+    var list = state.config.buses || [], i;
+    for (i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return { id: id, name: id, color: '#8A97A8' };
+  }
+  function routeOf(id) {
+    var r = state.config.routes || {};
+    return (r[id] || {})[state.period] || [];
+  }
+  function isOn(id) { return !state.off[id]; }
+  function anyOff() {
+    var k;
+    for (k in state.off) if (Object.prototype.hasOwnProperty.call(state.off, k) && state.off[k]) return true;
+    return false;
+  }
+
+  /* -------------------------------------------------------- 원격 노선 읽기 */
+  function sbBase() { return String(CFG.supabaseUrl || '').replace(/\/+$/, ''); }
+
+  function loadRemoteConfig() {
+    var key = String(CFG.supabaseKey || '');
+    if (!CFG.supabaseUrl || !key || !window.fetch) return Promise.resolve();
+
+    var headers = { 'apikey': key };
+    /* sb_publishable_... 공개 키는 apikey 헤더로만 인증합니다. */
+    if (key.indexOf('sb_publishable_') !== 0 && key.indexOf('sb_secret_') !== 0) {
+      headers['Authorization'] = 'Bearer ' + key;
+    }
+
+    var opts = { headers: headers };
+    var ctl = null, timer = null;
+    if (window.AbortController) {
+      ctl = new AbortController();
+      opts.signal = ctl.signal;
+      timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 6000);
+    }
+
+    var url = sbBase() + '/rest/v1/bus_config?id=eq.main&select=routes,stops';
+    return fetch(url, opts)
+      .then(function (res) {
+        if (timer) clearTimeout(timer);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      })
+      .then(function (rows) {
+        var row = rows && rows[0];
+        if (row && row.routes && Object.keys(row.routes).length) {
+          state.config = mergeConfig(DEF, row);
+          state.source = 'db';
+        }
+      })
+      .catch(function () { /* 실패하면 내장 기본 노선 그대로 사용 */ });
+  }
+
+  /* ------------------------------------------------------------------ 지도 */
+  function initMap() {
+    map = L.map('map', {
+      zoomControl: true,
+      minZoom: 10,
+      maxZoom: 19,
+      worldCopyJump: true
+    });
+    map.setView([SC.lat, SC.lng], 13);
+
+    var tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+      maxZoom: 19,
+      subdomains: 'abcd',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+    }).addTo(map);
+
+    /* 타일이 여러 번 실패하면 오픈스트리트맵 기본 타일로 바꿔 봅니다. */
+    var errs = 0, swapped = false;
+    tiles.on('tileerror', function () {
+      errs++;
+      if (errs >= 4 && !swapped) {
+        swapped = true;
+        try { map.removeLayer(tiles); } catch (e) {}
+        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+        }).addTo(map);
+      }
+    });
+
+    /* 팝업의 차량 줄을 누르면 그 차량만 강조 */
+    map.getContainer().addEventListener('click', function (e) {
+      var t = e.target, hit = null;
+      while (t && t !== map.getContainer()) {
+        if (t.getAttribute && t.getAttribute('data-gob')) { hit = t.getAttribute('data-gob'); break; }
+        t = t.parentNode;
+      }
+      if (hit) { setSolo(hit); map.closePopup(); }
+    });
+
+    L.control.scale({ imperial: false, position: 'bottomright' }).addTo(map);
+  }
+
+  /* 같은 정류장을 여러 차량이 쓸 때 마커가 겹치지 않게 살짝 밀기 */
+  function offsetLatLng(lat, lng, i, n) {
+    if (n < 2) return [lat, lng];
+    var ang = (-Math.PI / 2) + (2 * Math.PI * i / n);
+    var r = 0.00024;
+    return [lat + r * Math.sin(ang), lng + (r * Math.cos(ang)) / Math.cos(lat * Math.PI / 180)];
+  }
+
+  function clearBusLayers() {
+    if (schoolMarker) { try { map.removeLayer(schoolMarker); } catch (e) {} schoolMarker = null; }
+    var old = [], i;
+    map.eachLayer(function (l) { if (l.__bus) old.push(l); });
+    for (i = 0; i < old.length; i++) { try { map.removeLayer(old[i]); } catch (e) {} }
+    busMarkers = {};
+    stopRows = {};
+  }
+
+  function popupHtml(name) {
+    var rows = stopRows[name] || [];
+    var st = (state.config.stops && state.config.stops[name]) || {};
+    var h = '<div class="pp"><div class="pp-h">' + esc(name) + '</div>';
+    if (st.desc) h += '<p class="pp-d">' + esc(st.desc) + '</p>';
+    h += '<div class="pp-rows">';
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      h += '<button type="button" class="pp-row" data-gob="' + esc(r.bus.id) + '">' +
+             '<span class="sw" style="background:' + esc(r.bus.color) + '"></span>' +
+             '<b>' + esc(r.bus.name) + '</b>' +
+             '<span class="tm">' + esc(r.time || '시각 미정') + ' · ' + r.idx + '번째</span>' +
+           '</button>';
+    }
+    h += '</div>';
+    if (st.photo) {
+      h += '<img class="pp-img" src="' + esc(st.photo) + '" alt="' + esc(name) + ' 정류장 사진" loading="lazy">';
+    }
+    h += '<p class="pp-n">' + (state.period === 'am' ? '등원' : '하원') + ' 순서 기준입니다.</p>';
+    return h;
+  }
+
+  function draw() {
+    clearBusLayers();
+
+    var buses = state.config.buses || [], i, j;
+
+    /* 1) 정류장별 차량·시각 (숨긴 차량도 팝업에는 표시) */
+    state.missing = {};
+    for (i = 0; i < buses.length; i++) {
+      var b = buses[i];
+      var list = routeOf(b.id), order = 0;
+      for (j = 0; j < list.length; j++) {
+        var e = list[j];
+        if (e.school) continue;
+        order++;
+        if (!coord(e.stop)) { state.missing[e.stop] = true; continue; }
+        if (!stopRows[e.stop]) stopRows[e.stop] = [];
+        stopRows[e.stop].push({ bus: b, time: e.time, idx: order });
+      }
+    }
+
+    /* 2) 보이는 차량의 정류장 수 (겹침 방지용) */
+    var count = {}, pos = {};
+    for (i = 0; i < buses.length; i++) {
+      if (!isOn(buses[i].id)) continue;
+      var l2 = routeOf(buses[i].id);
+      for (j = 0; j < l2.length; j++) {
+        if (l2[j].school || !coord(l2[j].stop)) continue;
+        count[l2[j].stop] = (count[l2[j].stop] || 0) + 1;
+      }
+    }
+
+    /* 3) 차량별 선·방향 화살표·번호 마커 */
+    for (i = 0; i < buses.length; i++) {
+      var bus = buses[i];
+      if (!isOn(bus.id)) continue;
+
+      var dim = !!(state.solo && state.solo !== bus.id);
+      var route = routeOf(bus.id);
+      var pts = [];
+
+      if (state.period === 'pm') pts.push([SC.lat, SC.lng]);
+      for (j = 0; j < route.length; j++) {
+        if (route[j].school) continue;
+        var c = coord(route[j].stop);
+        if (c) pts.push([c.lat, c.lng]);
+      }
+      if (state.period === 'am') pts.push([SC.lat, SC.lng]);
+
+      if (pts.length > 1) {
+        /* 흰 테두리 → 색 선 순서로 겹쳐 그려 어두운 지도 위에서도 잘 보이게 */
+        var halo = L.polyline(pts, {
+          color: '#FFFFFF', weight: dim ? 4 : 9, opacity: dim ? 0.35 : 0.75,
+          lineCap: 'round', lineJoin: 'round', interactive: false
+        }).addTo(map);
+        halo.__bus = 1;
+
+        var line = L.polyline(pts, {
+          color: bus.color, weight: dim ? 2 : 4.5, opacity: dim ? 0.28 : 0.92,
+          lineCap: 'round', lineJoin: 'round'
+        }).addTo(map);
+        line.__bus = 1;
+
+        /* 진행 방향 화살표 */
+        for (j = 0; j < pts.length - 1; j++) {
+          var a = L.latLng(pts[j][0], pts[j][1]);
+          var z = L.latLng(pts[j + 1][0], pts[j + 1][1]);
+          if (map.distance(a, z) < 280) continue;
+          var mid = [(a.lat + z.lat) / 2, (a.lng + z.lng) / 2];
+          var deg = Math.atan2((z.lng - a.lng) * Math.cos(a.lat * Math.PI / 180), (z.lat - a.lat)) * 180 / Math.PI;
+          var arrow = L.marker(mid, {
+            interactive: false,
+            icon: L.divIcon({
+              className: 'arw-ico',
+              html: '<span class="arw" style="color:' + esc(bus.color) + ';opacity:' + (dim ? 0.25 : 0.95) +
+                    ';transform:rotate(' + deg.toFixed(1) + 'deg)">▲</span>',
+              iconSize: [12, 12], iconAnchor: [6, 6]
+            })
+          }).addTo(map);
+          arrow.__bus = 1;
+        }
+      }
+
+      /* 번호 마커 */
+      busMarkers[bus.id] = {};
+      var order2 = 0;
+      for (j = 0; j < route.length; j++) {
+        var st = route[j];
+        if (st.school) continue;
+        order2++;
+        var cc = coord(st.stop);
+        if (!cc) continue;
+        if (!pos[st.stop]) pos[st.stop] = 0;
+        var at = offsetLatLng(cc.lat, cc.lng, pos[st.stop], count[st.stop] || 1);
+        pos[st.stop]++;
+
+        var mk = L.marker(at, {
+          title: st.stop,
+          riseOnHover: true,
+          icon: L.divIcon({
+            className: 'stop-ico',
+            html: '<div class="nm' + (inkDark(bus.color) ? ' dark' : '') + '" style="background:' + esc(bus.color) +
+                  '">' + order2 + '</div>',
+            iconSize: [22, 22], iconAnchor: [11, 11], popupAnchor: [0, -11]
+          })
+        }).addTo(map);
+        mk.__bus = 1;
+        mk.bindPopup(popupHtml(st.stop), { maxWidth: 268, minWidth: 200, offset: [0, -4] });
+
+        if (state.solo === bus.id) {
+          mk.bindTooltip(st.stop, { permanent: true, direction: 'right', offset: [11, 0], className: 'plain' });
+        } else {
+          mk.bindTooltip(st.stop, { direction: 'top', offset: [0, -12], className: 'plain' });
+        }
+        if (dim) mk.setOpacity(0.5);
+
+        busMarkers[bus.id][st.stop] = mk;
+      }
+    }
+
+    /* 4) 유치원 */
+    schoolMarker = L.marker([SC.lat, SC.lng], {
+      title: SC.name,
+      zIndexOffset: 1200,
+      icon: L.divIcon({
+        className: 'school-ico',
+        html: '<div class="school-pin">🏫</div>',
+        iconSize: [34, 34], iconAnchor: [17, 17], popupAnchor: [0, -15]
+      })
+    }).addTo(map);
+    schoolMarker.__bus = 1;
+    schoolMarker.bindTooltip(SC.name, { permanent: true, direction: 'right', offset: [11, 0], className: 'plain strong' });
+    schoolMarker.bindPopup(
+      '<div class="pp"><div class="pp-h">🏫 ' + esc(SC.name) + '</div>' +
+      (SC.addr ? '<p class="pp-d">' + esc(SC.addr) + '</p>' : '') +
+      '<p class="pp-n">' + (state.period === 'am' ? '등원: 모든 차량이 마지막에 도착하는 곳' : '하원: 모든 차량이 처음 출발하는 곳') + '</p></div>',
+      { maxWidth: 250 }
+    );
+
+    renderMissing();
+  }
+
+  function fit() {
+    var buses = state.config.buses || [], pts = [], i, j;
+    for (i = 0; i < buses.length; i++) {
+      if (!isOn(buses[i].id)) continue;
+      if (state.solo && state.solo !== buses[i].id) continue;
+      var list = routeOf(buses[i].id);
+      for (j = 0; j < list.length; j++) {
+        if (list[j].school) continue;
+        var c = coord(list[j].stop);
+        if (c) pts.push([c.lat, c.lng]);
+      }
+    }
+    pts.push([SC.lat, SC.lng]);
+    map.fitBounds(L.latLngBounds(pts), { padding: [38, 38], maxZoom: 15 });
+  }
+
+  /* ------------------------------------------------------------------ 화면 */
+  function renderList() {
+    var buses = state.config.buses || [], h = '', i;
+    for (i = 0; i < buses.length; i++) {
+      var b = buses[i];
+      var on = isOn(b.id), sel = state.solo === b.id;
+      var list = routeOf(b.id), times = [], cnt = 0, j;
+      for (j = 0; j < list.length; j++) {
+        if (list[j].school) continue;
+        cnt++;
+        if (list[j].time) times.push(list[j].time);
+      }
+      var range = times.length ? (times[0] + ' ~ ' + times[times.length - 1]) : '시각 미정';
+      h += '<div class="bus' + (on ? '' : ' off') + (sel ? ' sel' : '') + '" style="--c:' + esc(b.color) + '">' +
+             '<button type="button" class="b-btn" data-solo="' + esc(b.id) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
+               '<span class="sw" style="background:' + esc(b.color) + '"></span>' +
+               '<span class="b-txt"><span class="b-nm">' + esc(b.name) + '</span>' +
+               '<span class="b-tm">' + esc(range) + ' · ' + cnt + '곳</span></span>' +
+             '</button>' +
+             '<button type="button" class="tg" data-tg="' + esc(b.id) + '" aria-pressed="' + (on ? 'true' : 'false') + '"' +
+               ' aria-label="' + esc(b.name) + ' 지도에 ' + (on ? '표시 중, 끄기' : '숨김, 켜기') + '"></button>' +
+           '</div>';
+    }
+    $('bus-list').innerHTML = h;
+    $('bus-cnt').textContent = buses.length;
+    $('reset').hidden = !(state.solo || anyOff());
+  }
+
+  function renderDetail() {
+    var box = $('detail');
+    if (!state.solo) {
+      box.innerHTML = '<p class="hint">차량 이름을 누르면 <b>그 차량만 진하게</b> 표시되고, 정류장 순서와 시각이 여기에 나옵니다.</p>' +
+                      '<p class="hint dim">오른쪽 스위치로 차량을 지도에서 숨길 수 있고, 위의 <b>등원·하원</b>으로 시간대를 바꿉니다.</p>';
+      return;
+    }
+    var b = busById(state.solo);
+    var list = routeOf(b.id), li = '', order = 0, j;
+    var dark = inkDark(b.color);
+    var firstTime = '', lastTime = '', schoolTime = '';
+    for (j = 0; j < list.length; j++) {
+      if (list[j].school) { if (list[j].time) schoolTime = list[j].time; }
+      else if (list[j].time) { if (!firstTime) firstTime = list[j].time; lastTime = list[j].time; }
+    }
+    var dirTxt = state.period === 'am'
+      ? '정류장 → 유치원' + (schoolTime ? ' (' + schoolTime + ' 도착)' : '')
+      : '유치원 출발 → 정류장' + (firstTime ? ' (첫 정류장 ' + firstTime + ')' : '');
+
+    for (j = 0; j < list.length; j++) {
+      var e = list[j];
+      var isS = !!e.school;
+      if (!isS) order++;
+      var desc = '';
+      if (!isS) {
+        var st = (state.config.stops && state.config.stops[e.stop]) || {};
+        desc = st.desc || '';
+        if (state.missing[e.stop]) desc = (desc ? desc + ' · ' : '') + '지도 좌표 없음';
+      }
+      li += '<li data-stop="' + esc(e.stop) + '" data-school="' + (isS ? '1' : '0') + '">' +
+              '<span class="num' + (isS ? ' is-school' : (dark ? ' dark' : '')) + '"' +
+                (isS ? '' : ' style="background:' + esc(b.color) + '"') + '>' + (isS ? '🏫' : order) + '</span>' +
+              '<span class="d-body"><b>' + esc(e.stop) + '</b>' +
+                (desc ? '<span class="d-desc">' + esc(desc) + '</span>' : '') + '</span>' +
+              '<span class="d-tm">' + esc(e.time || '미정') + '</span>' +
+            '</li>';
+    }
+    box.innerHTML = '<h3><span class="sw" style="background:' + esc(b.color) + '"></span>' +
+                      esc(b.name) + ' · ' + (state.period === 'am' ? '등원' : '하원') +
+                      '<span class="d-tm" style="margin-left:auto;font-size:12px">정류장 ' + order + '곳</span></h3>' +
+                    '<p class="hint dim" style="margin:-4px 0 7px">' + esc(dirTxt) + '</p>' +
+                    '<ol class="seq">' + li + '</ol>' +
+                    '<p class="hint dim">정류장을 누르면 지도에서 그 자리로 이동합니다.</p>';
+  }
+
+  function renderMissing() {
+    var names = [], k;
+    for (k in state.missing) if (Object.prototype.hasOwnProperty.call(state.missing, k)) names.push(k);
+    var el = $('missing');
+    if (!names.length) { el.hidden = true; return; }
+    el.hidden = false;
+    el.innerHTML = '지도 좌표를 찾지 못한 정류장: <b>' + names.map(esc).join(', ') + '</b><br>' +
+                   'js/stop_coords.js에 같은 이름으로 좌표를 추가하면 표시됩니다.';
+  }
+
+  function renderSrc() {
+    $('src-txt').textContent = state.source === 'db'
+      ? '노선 자료: 원 데이터베이스(최근 저장본)'
+      : '노선 자료: 앱에 들어 있는 기본 노선';
+  }
+
+  function render() {
+    renderList();
+    draw();
+    renderDetail();
+    renderSrc();
+  }
+
+  /* ------------------------------------------------------------------ 동작 */
+  function setSolo(id) {
+    state.solo = (state.solo === id) ? null : id;
+    if (state.solo) state.off[state.solo] = false;
+    render();
+    fit();
+  }
+
+  function focusStop(busId, name, isSchool) {
+    var mk = isSchool ? schoolMarker : (busMarkers[busId] && busMarkers[busId][name]);
+    if (!mk) return;
+    map.setView(mk.getLatLng(), Math.max(map.getZoom(), 15), { animate: true });
+    mk.openPopup();
+  }
+
+  function bind() {
+    var seg = document.querySelector('.seg');
+    seg.addEventListener('click', function (e) {
+      var b = e.target;
+      if (!b || !b.getAttribute || !b.getAttribute('data-period')) return;
+      var p = b.getAttribute('data-period');
+      if (p === state.period) return;
+      state.period = p;
+      var btns = seg.querySelectorAll('button'), i;
+      for (i = 0; i < btns.length; i++) {
+        var on = btns[i].getAttribute('data-period') === p;
+        btns[i].className = on ? 'on' : '';
+        btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+      render();
+      fit();
+    });
+
+    $('bus-list').addEventListener('click', function (e) {
+      var t = e.target;
+      while (t && t !== $('bus-list')) {
+        if (t.getAttribute) {
+          var tg = t.getAttribute('data-tg');
+          if (tg) {
+            state.off[tg] = !state.off[tg];
+            if (state.off[tg] && state.solo === tg) state.solo = null;
+            render(); fit();
+            return;
+          }
+          var solo = t.getAttribute('data-solo');
+          if (solo) { setSolo(solo); return; }
+        }
+        t = t.parentNode;
+      }
+    });
+
+    $('reset').addEventListener('click', function () {
+      state.solo = null;
+      state.off = {};
+      render();
+      fit();
+    });
+
+    $('detail').addEventListener('click', function (e) {
+      var li = e.target;
+      while (li && li.tagName !== 'LI') li = li.parentNode;
+      if (!li || li.tagName !== 'LI' || !state.solo) return;
+      focusStop(state.solo, li.getAttribute('data-stop'), li.getAttribute('data-school') === '1');
+    });
+  }
+
+  /* ------------------------------------------------------------------ 시작 */
+  function boot() {
+    initMap();
+    render();
+    fit();
+    bind();
+
+    loadRemoteConfig().then(function () {
+      if (state.source === 'db') {
+        render();
+        fit();
+      }
+      renderSrc();
+    });
+  }
+
+  if (window.L) boot();
+  else {
+    document.addEventListener('DOMContentLoaded', function () {
+      if (window.L) boot();
+      else $('detail').innerHTML = '<p class="miss">지도 라이브러리를 불러오지 못했습니다. 인터넷 연결을 확인해 주세요.</p>';
+    });
+  }
+})();

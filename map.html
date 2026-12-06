@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1B3E6F">
+<meta name="format-detection" content="telephone=no">
+<meta name="description" content="인천송도꿈유아학교 통학차량 8대의 등원·하원 노선을 송도 지도에서 한눈에 봅니다.">
+<title>통학차량 8개 노선 지도 | 인천송도꿈유아학교</title>
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/map.css?v=20261206a">
+</head>
+<body>
+
+<header class="topbar">
+  <a class="back" href="index.html" aria-label="조회 화면으로 돌아가기">←</a>
+  <div class="ttl">
+    <h1>통학차량 노선 지도</h1>
+    <p>인천송도꿈유아학교 · 2026학년도 차량 8대</p>
+  </div>
+  <div class="seg" role="group" aria-label="등원·하원 전환">
+    <button type="button" data-period="am" class="on" aria-pressed="true">등원</button>
+    <button type="button" data-period="pm" aria-pressed="false">하원</button>
+  </div>
+</header>
+
+<div class="layout">
+
+  <div class="map-wrap">
+    <div id="map" role="application" aria-label="송도 통학차량 노선 지도"></div>
+    <div class="map-note">번호는 정류장 순서 · 정류장 사이는 직선으로 이은 개략 노선도</div>
+  </div>
+
+  <aside class="panel" aria-label="차량과 노선 목록">
+    <div class="p-head">
+      <strong>노선 차량 <span id="bus-cnt">8</span>대</strong>
+      <button type="button" id="reset" class="mini" hidden>전체 보기</button>
+    </div>
+
+    <div id="bus-list" class="bus-list"></div>
+    <div id="detail" class="detail"></div>
+    <p id="missing" class="miss" hidden></p>
+    <p class="src"><span id="src-txt">노선 자료: 앱에 들어 있는 기본 노선</span><br>
+      정류장 위치는 카카오·구글 지도에서 확인한 단지 위치입니다.</p>
+  </aside>
+
+</div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="js/config.js?v=20261206a"></script>
+<script src="js/data.js?v=20261206a"></script>
+<script src="js/stop_coords.js?v=20261206a"></script>
+<script src="js/map.js?v=20261206a"></script>
+</body>
+</html>
