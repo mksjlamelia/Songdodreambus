@@ -21,5 +21,5 @@ window.BUS_CONFIG = {
   /* 오프라인 등으로 내장 엑셀 라이브러리를 못 읽을 때만 쓰는 예비 주소 */
   xlsxCdn: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
 
-  appVersion: '2026-12-05 (학부모 조회 확인·조회 현황)'
+  appVersion: '2026-12-06 (노선 순서·0명 정류장 반영)'
 };

@@ -103,6 +103,15 @@
     return String(v == null ? '' : v).trim();
   }
 
+  /* '16:18~16:23' 처럼 구간으로 적힌 시각의 첫 시각('16:18')만 꺼냅니다 */
+  function firstHhmm(t) {
+    var m = String(t == null ? '' : t).match(/(\d{1,2})\s*:\s*(\d{1,2})/);
+    if (!m) return String(t == null ? '' : t).trim();
+    var h = parseInt(m[1], 10), mi = parseInt(m[2], 10);
+    if (isNaN(h) || isNaN(mi)) return String(t).trim();
+    return (h < 10 ? '0' : '') + h + ':' + (mi < 10 ? '0' : '') + mi;
+  }
+
   /* ------------------------------------------------------ 조회 확인 기록 */
   /* 아직 Supabase 에 view_count 컬럼을 넣기 전(마이그레이션 SQL 실행 전)에도
      명단이 깨지지 않도록 항상 0 / null 로 안전하게 다룹니다. */
@@ -131,10 +140,37 @@
   }
 
   /* --------------------------------------------------------------- config */
+  /* DB 저장본 시각과 js/data.js 의 노선 시각을 비교합니다.
+     (Postgres 는 2026-12-03T22:45:20.89795+00:00 처럼 소수점을 길게 돌려줍니다) */
+  function parseTs(s) {
+    var v = String(s == null ? '' : s).trim();
+    if (!v) return NaN;
+    var m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,9}))?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (!m) return Date.parse(v);
+    var tz = m[8] || '+09:00';
+    if (/^[+-]\d{4}$/.test(tz)) tz = tz.slice(0, 3) + ':' + tz.slice(3);
+    if (/^z$/i.test(tz)) tz = 'Z';
+    var ms = m[7] ? (m[7] + '000').slice(0, 3) : '000';
+    var iso = m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + '.' + ms + tz;
+    var t = Date.parse(iso);
+    return isNaN(t) ? Date.parse(v) : t;
+  }
+  /* 서버 저장본보다 js/data.js 의 노선이 더 새로운가 */
+  function fileRoutesNewer(dbAt) {
+    var mine = parseTs(DEFAULTS && DEFAULTS.routesUpdatedAt);
+    var db = parseTs(dbAt);
+    if (isNaN(mine) || isNaN(db)) return false;
+    return mine > db;
+  }
+
   function mergeConfig(base, saved) {
     var out = clone(base);
     if (!saved || typeof saved !== 'object') return out;
-    if (saved.routes && Object.keys(saved.routes).length) out.routes = saved.routes;
+    if (saved.routes && Object.keys(saved.routes).length) {
+      /* 서버 저장본이 앱에 들어 있는 노선(data.js)보다 오래되었으면 앱의 최신 노선을 씁니다.
+         관리자 화면에서 노선을 저장하면 서버 시각이 더 최근이 되어 서버 노선을 씁니다. */
+      if (!saved.updated_at || !fileRoutesNewer(saved.updated_at)) out.routes = saved.routes;
+    }
     if (saved.stops) {
       for (var k in saved.stops) {
         if (!Object.prototype.hasOwnProperty.call(saved.stops, k)) continue;
@@ -261,7 +297,7 @@
   }
 
   function loadRemoteConfig() {
-    return sbRequest('/rest/v1/bus_config?id=eq.main&select=routes,stops,escorts')
+    return sbRequest('/rest/v1/bus_config?id=eq.main&select=routes,stops,escorts,updated_at')
       .then(function (rows) {
         var row = rows && rows[0];
         state.configLoaded = true;
@@ -1104,6 +1140,14 @@
     ['am', 'pm'].forEach(function (period) {
       var rows = $('route-' + period).querySelectorAll('.stop-row');
       var arr = [];
+      /* 0명(미탑승) 정류장 표시는 시각을 그대로 두면 저장해도 유지합니다. */
+      var prevList = (state.config.routes[busId] || {})[period] || [];
+      function prevOf(name) {
+        for (var k = 0; k < prevList.length; k++) {
+          if (!prevList[k].school && prevList[k].stop === name) return prevList[k];
+        }
+        return null;
+      }
       Array.prototype.forEach.call(rows, function (row) {
         var timeEl = row.querySelector('[data-f="time"]');
         var stopEl = row.querySelector('[data-f="stop"]');
@@ -1117,7 +1161,10 @@
         var name = stopEl.value.trim();
         if (!name) return;
         if (descEl) stopInfo(name).desc = descEl.value.trim();
-        arr.push({ stop: name, time: timeEl ? normalizeTime(timeEl.value) : '' });
+        var entry = { stop: name, time: timeEl ? normalizeTime(timeEl.value) : '' };
+        var prev = prevOf(name);
+        if (prev && prev.pax === 0 && firstHhmm(prev.time) === entry.time) entry.pax = 0;
+        arr.push(entry);
       });
       if (!state.config.routes[busId]) state.config.routes[busId] = { am: [], pm: [] };
       state.config.routes[busId][period] = arr;
