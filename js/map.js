@@ -390,7 +390,11 @@
       }
     }
     pts.push([SC.lat, SC.lng]);
-    map.fitBounds(L.latLngBounds(pts), { padding: [38, 38], maxZoom: 15 });
+    var narrow = (map.getSize().x < 820);
+    map.fitBounds(L.latLngBounds(pts), {
+      padding: narrow ? [16, 16] : [38, 38],
+      maxZoom: narrow ? 16 : 15
+    });
   }
 
   /* ------------------------------------------------------------------ 화면 */

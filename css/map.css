@@ -227,8 +227,8 @@ button { font: inherit; }
 @media (max-width: 820px) {
   .layout {
     grid-template-columns: 1fr;
-    grid-template-rows: 40vh 1fr;
-    grid-template-rows: 40dvh 1fr;
+    grid-template-rows: 44vh 1fr;
+    grid-template-rows: 44dvh 1fr;
     grid-template-areas: "map" "panel";
   }
   .panel {
