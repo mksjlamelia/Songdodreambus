@@ -12,7 +12,7 @@
    ========================================================================= */
 window.BUS_DEFAULTS = {
   school: '인천송도꿈유아학교',
-  routesUpdatedAt: '2026-12-06T11:40:00+09:00',
+  routesUpdatedAt: '2026-12-06T11:57:00+09:00',
 
   /* 차량 8대 (색상은 화면 배지에 쓰는 대표색) */
   buses: [
@@ -97,7 +97,7 @@ window.BUS_DEFAULTS = {
     },
     blue: {
       am: [
-        { stop: '성지리벤루스', time: '08:20' },
+        { stop: '성지리벨루스', time: '08:20' },
         { stop: '금호어울림/풍림아이원6', time: '08:25' },
         { stop: '풍림아이원2·3', time: '08:32' },
         { stop: '풍림아이원1', time: '08:37' },
@@ -106,7 +106,7 @@ window.BUS_DEFAULTS = {
         { stop: '유치원 도착', time: '08:55', school: true }
       ],
       pm: [
-        { stop: '성지리벤루스', time: '16:10' },
+        { stop: '성지리벨루스', time: '16:10' },
         { stop: '금호어울림/풍림아이원6', time: '16:14' },
         { stop: '풍림아이원2·3', time: '16:18' },
         /* 원본 표 4번 - (0)명, 풍림아이원2·3(16:18)와 풍림아이원4(16:23) 사이 */
@@ -184,7 +184,7 @@ window.BUS_DEFAULTS = {
     'SK뷰센트럴':                { desc: '102동 인근 장구바이크', photo: 'assets/stops/skview.jpg' },
     '센트럴시티':                { desc: '208동 인근 버스정류장', photo: 'assets/stops/centralsity.jpg' },
 
-    '성지리벤루스':              { desc: '피자핏 101동 인근', photo: 'assets/stops/sungji.jpg' },
+    '성지리벨루스':              { desc: '피자핏 101동 인근', photo: 'assets/stops/sungji.jpg' },
     '금호어울림/풍림아이원6':     { desc: '금호어울림 후문', photo: 'assets/stops/kumho.jpg' },
     '풍림아이원2·3':             { desc: '풍림아이원 3단지 입구 (301동 인근)', photo: 'assets/stops/poongrim23.jpg' },
     '풍림아이원1':               { desc: '단지 내 111·112동 인근 P11 앞', photo: 'assets/stops/poongrim1.jpg' },

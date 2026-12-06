@@ -52,6 +52,18 @@
   function norm(s) {
     return String(s == null ? '' : s).replace(/\s+/g, '').replace(/[·・.]/g, '·').toLowerCase();
   }
+  /* 정류장 이름의 옛 표기를 지금 표기로 맞춥니다.
+     (명단·서버에 옛 이름이 남아 있어도 같은 정류장으로 찾도록) */
+  var STOP_ALIAS = [['리벤루스', '리벨루스']];
+  function stopNorm(s) {
+    var v = norm(s), i, a, b;
+    for (i = 0; i < STOP_ALIAS.length; i++) {
+      a = norm(STOP_ALIAS[i][0]);
+      b = norm(STOP_ALIAS[i][1]);
+      if (a && a !== b) v = v.split(a).join(b);
+    }
+    return v;
+  }
   function digits(s) { return String(s == null ? '' : s).replace(/[^0-9]/g, ''); }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
@@ -202,9 +214,19 @@
   }
 
   function stopInfo(name) {
-    var s = state.config.stops[name];
-    if (!s) { s = { desc: '', photo: '' }; state.config.stops[name] = s; }
+    var key = stopKey(name);
+    var s = state.config.stops[key];
+    if (!s) { s = { desc: '', photo: '' }; state.config.stops[key] = s; }
     return s;
+  }
+  /* 같은 정류장의 다른 표기가 저장돼 있으면 그 키를 씁니다. */
+  function stopKey(name) {
+    if (Object.prototype.hasOwnProperty.call(state.config.stops, name)) return name;
+    var n = stopNorm(name), k;
+    for (k in state.config.stops) {
+      if (Object.prototype.hasOwnProperty.call(state.config.stops, k) && stopNorm(k) === n) return k;
+    }
+    return name;
   }
 
   function routeOf(busId, period) {
@@ -214,11 +236,17 @@
   }
 
   function findStopEntry(list, stopName) {
-    var n = norm(stopName), i;
+    var n = stopNorm(stopName), i;
     for (i = 0; i < list.length; i++) {
-      if (!list[i].school && norm(list[i].stop) === n) return list[i];
+      if (!list[i].school && stopNorm(list[i].stop) === n) return list[i];
     }
     return null;
+  }
+
+  /* 명단에 적힌 정류장 이름을 노선의 지금 표기로 바꿔 보여 줍니다. */
+  function shownStopName(busId, period, stopName) {
+    var e = findStopEntry(routeOf(busId, period), stopName);
+    return e ? e.stop : stopName;
   }
 
   function schoolEntry(list) {
@@ -526,6 +554,8 @@
     var list = routeOf(busId, period);
     var entry = findStopEntry(list, stopName);
     var info = stopInfo(stopName);
+    /* 명단에 옛 표기가 남아 있으면 노선의 지금 표기로 보여 줍니다. */
+    var shownStop = entry ? entry.stop : stopName;
     var time = entry && entry.time ? entry.time : '';
     var school = schoolEntry(list);
     var escort = state.config.escorts[busId] || {};
@@ -538,13 +568,13 @@
     if (time) html += '<span class="time-unit">출발</span>';
     html += '</div>';
 
-    html += '<div class="stop-name">' + esc(stopName || '정류장 미지정') + '</div>';
+    html += '<div class="stop-name">' + esc(shownStop || '정류장 미지정') + '</div>';
     if (info.desc) html += '<div class="stop-desc">' + esc(info.desc) + '</div>';
 
     if (info.photo) {
       html += '<button class="stop-photo" type="button" data-photo="' + esc(info.photo) + '"' +
-        ' data-caption="' + esc((stopName || '') + (info.desc ? ' · ' + info.desc : '')) + '">' +
-        '<img src="' + esc(info.photo) + '" alt="' + esc(stopName) + ' 정류장 사진" loading="lazy">' +
+        ' data-caption="' + esc((shownStop || '') + (info.desc ? ' · ' + info.desc : '')) + '">' +
+        '<img src="' + esc(info.photo) + '" alt="' + esc(shownStop) + ' 정류장 사진" loading="lazy">' +
         '<span class="photo-tag">사진 크게 보기</span></button>';
     }
 
@@ -754,9 +784,9 @@
     var html = '';
     list.forEach(function (s) {
       var am = isIndividual(s.am_bus) ? individualLabel(s.am_bus, 'am') :
-        (getBus(s.am_bus).name + ' · ' + (s.am_stop || '정류장 없음'));
+        (getBus(s.am_bus).name + ' · ' + (shownStopName(s.am_bus, 'am', s.am_stop) || '정류장 없음'));
       var pm = isIndividual(s.pm_bus) ? individualLabel(s.pm_bus, 'pm') :
-        (getBus(s.pm_bus).name + ' · ' + (s.pm_stop || '정류장 없음'));
+        (getBus(s.pm_bus).name + ' · ' + (shownStopName(s.pm_bus, 'pm', s.pm_stop) || '정류장 없음'));
       html += '<div class="stu-item">';
       html += '<div class="stu-line1"><span class="stu-name">' + esc(s.name) + '</span>' +
         '<span class="stu-meta">' + esc(s.birth) + '</span>' +
@@ -804,14 +834,14 @@
     if (isIndividual(busId)) return html;
     routeOf(busId, 'am').forEach(function (e) {
       if (e.school) return;
-      html += '<option value="' + esc(e.stop) + '"' + (e.stop === selected ? ' selected' : '') + '>' +
+      html += '<option value="' + esc(e.stop) + '"' + (stopNorm(e.stop) === stopNorm(selected) ? ' selected' : '') + '>' +
         esc(e.stop) + '</option>';
     });
     // 하원에만 있는 정류장도 선택할 수 있게
     routeOf(busId, 'pm').forEach(function (e) {
       if (e.school) return;
       if (findStopEntry(routeOf(busId, 'am'), e.stop)) return;
-      html += '<option value="' + esc(e.stop) + '"' + (e.stop === selected ? ' selected' : '') + '>' +
+      html += '<option value="' + esc(e.stop) + '"' + (stopNorm(e.stop) === stopNorm(selected) ? ' selected' : '') + '>' +
         esc(e.stop) + '</option>';
     });
     if (selected && html.indexOf('value="' + esc(selected) + '"') < 0) {
