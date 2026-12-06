@@ -339,14 +339,17 @@
           })
         }).addTo(map);
         mk.__bus = 1;
-        mk.bindPopup(popupHtml(st.stop), { maxWidth: 268, minWidth: 200, offset: [0, -4] });
+        mk.bindPopup(popupHtml(st.stop), {
+          maxWidth: 268, minWidth: 200, offset: [0, -4],
+          autoPan: true, autoPanPadding: [26, 64], keepInView: true
+        });
 
         if (state.solo === bus.id) {
           mk.bindTooltip(st.stop, { permanent: true, direction: 'right', offset: [11, 0], className: 'plain' });
         } else {
           mk.bindTooltip(st.stop, { direction: 'top', offset: [0, -12], className: 'plain' });
         }
-        if (dim) mk.setOpacity(0.5);
+        if (dim) mk.setOpacity(0.35);
 
         busMarkers[bus.id][st.stop] = mk;
       }
@@ -368,7 +371,7 @@
       '<div class="pp"><div class="pp-h">🏫 ' + esc(SC.name) + '</div>' +
       (SC.addr ? '<p class="pp-d">' + esc(SC.addr) + '</p>' : '') +
       '<p class="pp-n">' + (state.period === 'am' ? '등원: 모든 차량이 마지막에 도착하는 곳' : '하원: 모든 차량이 처음 출발하는 곳') + '</p></div>',
-      { maxWidth: 250 }
+      { maxWidth: 250, autoPan: true, autoPanPadding: [26, 64], keepInView: true }
     );
 
     renderMissing();
