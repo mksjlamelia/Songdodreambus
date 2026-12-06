@@ -366,7 +366,7 @@
       })
     }).addTo(map);
     schoolMarker.__bus = 1;
-    schoolMarker.bindTooltip(SC.name, { permanent: true, direction: 'right', offset: [11, 0], className: 'plain strong' });
+    schoolMarker.bindTooltip(SC.name, { permanent: true, direction: 'top', offset: [0, -22], className: 'plain strong' });
     schoolMarker.bindPopup(
       '<div class="pp"><div class="pp-h">🏫 ' + esc(SC.name) + '</div>' +
       (SC.addr ? '<p class="pp-d">' + esc(SC.addr) + '</p>' : '') +
