@@ -24,6 +24,40 @@
   }
   function clone(o) { return JSON.parse(JSON.stringify(o)); }
 
+  /* '0명(미탑승) 정류장' 표시용: data.js 에 pax:0 으로 적힌 정류장 */
+  function isZero(e) { return !!e && e.pax === 0; }
+  function tmOf(e) { return (e && e.time) ? String(e.time) : ''; }
+
+  /* DB·파일의 시각 문자열을 브라우저별 차이 없이 밀리초로 바꿉니다.
+     (Postgres 는 2026-12-03T22:45:20.89795+00:00 처럼 소수점을 길게 돌려줍니다) */
+  function parseTs(s) {
+    var v = String(s == null ? '' : s).trim();
+    if (!v) return NaN;
+    var m = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,9}))?\s*(Z|[+-]\d{2}:?\d{2})?$/i);
+    if (!m) return Date.parse(v);
+    var tz = m[8] || '+09:00';            /* 시간대가 없으면 한국 시각으로 봅니다 */
+    if (/^[+-]\d{4}$/.test(tz)) tz = tz.slice(0, 3) + ':' + tz.slice(3);
+    if (/^z$/i.test(tz)) tz = 'Z';
+    var ms = m[7] ? (m[7] + '000').slice(0, 3) : '000';
+    var iso = m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + '.' + ms + tz;
+    var t = Date.parse(iso);
+    return isNaN(t) ? Date.parse(v) : t;
+  }
+
+  /* 내장 기본 노선(js/data.js)이 DB 저장본보다 새로운지 */
+  function defaultRoutesNewer(savedAt) {
+    var mine = parseTs(DEF.routesUpdatedAt);
+    var db = parseTs(savedAt);
+    if (isNaN(mine) || isNaN(db)) return false;
+    return mine > db;
+  }
+  /* 2026-12-06T11:10:00+09:00 -> 2026.12.6. */
+  function dstr(iso) {
+    var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (!m) return '';
+    return m[1] + '.' + parseInt(m[2], 10) + '.' + parseInt(m[3], 10) + '.';
+  }
+
   /* 정류장 이름 비교용: 띄어쓰기·가운뎃점·쉼표·괄호 차이 무시 */
   function normBase(s) {
     return String(s == null ? '' : s).toLowerCase()
@@ -88,6 +122,7 @@
     off: {},         /* 지도에서 숨긴 차량 */
     config: mergeConfig(DEF, null),
     source: 'default',
+    dbAt: '',
     missing: {}
   };
 
@@ -133,7 +168,7 @@
       timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, 6000);
     }
 
-    var url = sbBase() + '/rest/v1/bus_config?id=eq.main&select=routes,stops';
+    var url = sbBase() + '/rest/v1/bus_config?id=eq.main&select=routes,stops,updated_at';
     return fetch(url, opts)
       .then(function (res) {
         if (timer) clearTimeout(timer);
@@ -143,8 +178,17 @@
       .then(function (rows) {
         var row = rows && rows[0];
         if (row && row.routes && Object.keys(row.routes).length) {
-          state.config = mergeConfig(DEF, row);
-          state.source = 'db';
+          if (defaultRoutesNewer(row.updated_at)) {
+            /* DB에 저장된 노선이 이 파일(data.js)보다 오래된 옛날 노선이면
+               기본 노선을 그대로 씁니다. (정류장 설명·사진만 DB 값 반영)
+               관리자 화면에서 노선을 새로 저장하면 DB 시각이 더 최근이 되어 DB 노선을 씁니다. */
+            state.config = mergeConfig(DEF, { stops: row.stops });
+            state.source = 'default-newer';
+            state.dbAt = row.updated_at || '';
+          } else {
+            state.config = mergeConfig(DEF, row);
+            state.source = 'db';
+          }
         }
       })
       .catch(function () { /* 실패하면 내장 기본 노선 그대로 사용 */ });
@@ -222,7 +266,9 @@
       h += '<button type="button" class="pp-row" data-gob="' + esc(r.bus.id) + '">' +
              '<span class="sw" style="background:' + esc(r.bus.color) + '"></span>' +
              '<b>' + esc(r.bus.name) + '</b>' +
-             '<span class="tm">' + esc(r.time || '시각 미정') + ' · ' + r.idx + '번째</span>' +
+             '<span class="tm' + (isZero(r) ? ' is-zero' : '') + '">' + esc(tmOf(r) || '시각 미정') +
+               (isZero(r) ? '<span class="pax0">(0명)</span>' : '') + '</span>' +
+             '<span class="tm nth">' + r.idx + '번째</span>' +
            '</button>';
     }
     h += '</div>';
@@ -249,7 +295,7 @@
         order++;
         if (!coord(e.stop)) { state.missing[e.stop] = true; continue; }
         if (!stopRows[e.stop]) stopRows[e.stop] = [];
-        stopRows[e.stop].push({ bus: b, time: e.time, idx: order });
+        stopRows[e.stop].push({ bus: b, time: e.time, pax: e.pax, idx: order });
       }
     }
 
@@ -407,7 +453,8 @@
       for (j = 0; j < list.length; j++) {
         if (list[j].school) continue;
         cnt++;
-        if (list[j].time) times.push(list[j].time);
+        /* 0명(미탑승) 정류장의 구간 시각은 대표 시간에서 뺍니다. */
+        if (list[j].time && !isZero(list[j])) times.push(list[j].time);
       }
       var range = times.length ? (times[0] + ' ~ ' + times[times.length - 1]) : '시각 미정';
       h += '<div class="bus' + (on ? '' : ' off') + (sel ? ' sel' : '') + '" style="--c:' + esc(b.color) + '">' +
@@ -438,7 +485,7 @@
     var firstTime = '', lastTime = '', schoolTime = '';
     for (j = 0; j < list.length; j++) {
       if (list[j].school) { if (list[j].time) schoolTime = list[j].time; }
-      else if (list[j].time) { if (!firstTime) firstTime = list[j].time; lastTime = list[j].time; }
+      else if (list[j].time && !isZero(list[j])) { if (!firstTime) firstTime = list[j].time; lastTime = list[j].time; }
     }
     var dirTxt = state.period === 'am'
       ? '정류장 → 유치원' + (schoolTime ? ' (' + schoolTime + ' 도착)' : '')
@@ -454,12 +501,15 @@
         desc = st.desc || '';
         if (state.missing[e.stop]) desc = (desc ? desc + ' · ' : '') + '지도 좌표 없음';
       }
-      li += '<li data-stop="' + esc(e.stop) + '" data-school="' + (isS ? '1' : '0') + '">' +
+      li += '<li data-stop="' + esc(e.stop) + '" data-school="' + (isS ? '1' : '0') + '"' +
+              (isZero(e) ? ' class="is-zero"' : '') + '>' +
               '<span class="num' + (isS ? ' is-school' : (dark ? ' dark' : '')) + '"' +
                 (isS ? '' : ' style="background:' + esc(b.color) + '"') + '>' + (isS ? '🏫' : order) + '</span>' +
               '<span class="d-body"><b>' + esc(e.stop) + '</b>' +
-                (desc ? '<span class="d-desc">' + esc(desc) + '</span>' : '') + '</span>' +
-              '<span class="d-tm">' + esc(e.time || '미정') + '</span>' +
+                (desc ? '<span class="d-desc">' + esc(desc) + '</span>' : '') +
+                (isZero(e) ? '<span class="d-desc">탑승 0명 · 지나가기만 하는 정류장</span>' : '') + '</span>' +
+              '<span class="d-tm' + (isZero(e) ? ' is-zero' : '') + '">' +
+                esc(e.time || '미정') + (isZero(e) ? ' (0명)' : '') + '</span>' +
             '</li>';
     }
     box.innerHTML = '<h3><span class="sw" style="background:' + esc(b.color) + '"></span>' +
@@ -481,9 +531,16 @@
   }
 
   function renderSrc() {
-    $('src-txt').textContent = state.source === 'db'
-      ? '노선 자료: 원 데이터베이스(최근 저장본)'
-      : '노선 자료: 앱에 들어 있는 기본 노선';
+    var el = $('src-txt');
+    if (state.source === 'db') {
+      el.textContent = '노선 자료: 원 데이터베이스(최근 저장본)';
+    } else if (state.source === 'default-newer') {
+      var at = dstr(DEF.routesUpdatedAt);
+      el.textContent = '노선 자료: 앱에 들어 있는 최신 노선' + (at ? ' (' + at + ' 기준)' : '') +
+                       (state.dbAt ? ' · 서버 저장본(' + dstr(state.dbAt) + ')보다 새 노선' : '');
+    } else {
+      el.textContent = '노선 자료: 앱에 들어 있는 기본 노선';
+    }
   }
 
   function render() {
@@ -567,7 +624,7 @@
     bind();
 
     loadRemoteConfig().then(function () {
-      if (state.source === 'db') {
+      if (state.source === 'db' || state.source === 'default-newer') {
         render();
         fit();
       }
