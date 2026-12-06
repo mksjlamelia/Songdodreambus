@@ -160,22 +160,23 @@
     });
     map.setView([SC.lat, SC.lng], 13);
 
-    var tiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+    /* 오픈스트리트맵 기본 타일 (키가 필요 없고 한국어 지명이 나옵니다) */
+    var tiles = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
-      subdomains: 'abcd',
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener">CARTO</a>'
+      subdomains: 'abc',
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 기여자'
     }).addTo(map);
 
-    /* 타일이 여러 번 실패하면 오픈스트리트맵 기본 타일로 바꿔 봅니다. */
+    /* 타일이 여러 번 실패하면 다른 오픈스트리트맵 타일 서버로 한 번 바꿔 봅니다. */
     var errs = 0, swapped = false;
     tiles.on('tileerror', function () {
       errs++;
       if (errs >= 4 && !swapped) {
         swapped = true;
         try { map.removeLayer(tiles); } catch (e) {}
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        L.tileLayer('https://tile.openstreetmap.de/{z}/{x}/{y}.png', {
           maxZoom: 19,
-          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>'
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> 기여자'
         }).addTo(map);
       }
     });
