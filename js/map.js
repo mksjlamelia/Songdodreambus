@@ -344,7 +344,7 @@
           autoPan: true, autoPanPadding: [26, 64], keepInView: true
         });
 
-        if (state.solo === bus.id) {
+        if (state.solo === bus.id && map.getSize().x >= 620) {
           mk.bindTooltip(st.stop, { permanent: true, direction: 'right', offset: [11, 0], className: 'plain' });
         } else {
           mk.bindTooltip(st.stop, { direction: 'top', offset: [0, -12], className: 'plain' });
@@ -392,7 +392,7 @@
     pts.push([SC.lat, SC.lng]);
     var narrow = (map.getSize().x < 820);
     map.fitBounds(L.latLngBounds(pts), {
-      padding: narrow ? [16, 16] : [38, 38],
+      padding: narrow ? [20, 26] : [38, 38],
       maxZoom: narrow ? 16 : 15
     });
   }
