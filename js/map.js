@@ -64,13 +64,21 @@
       .replace(/\s+/g, '')
       .replace(/[·ㆍ・.,\/\-()\[\]]/g, '');
   }
-  /* 자주 다르게 적히는 표기 통일 (예: 리벤루스 ↔ 리벨루스) */
+  /* 자주 다르게 적히는 표기 통일 (예: 리벤루스 ↔ 리벨루스)
+     nk() 를 거친 값은 띄어쓰기·가운뎃점·쉼표·괄호가 지워져 있으므로
+     별칭도 같은 방식으로 지워서 비교합니다. */
+  function aliasClean(x) {
+    return String(x == null ? '' : x).replace(/\s+/g, '').replace(/[·ㆍ・.,\/\-()\[\]]/g, '');
+  }
   function applyAlias(v) {
     var al = CO.alias || [], i, a, b;
     for (i = 0; i < al.length; i++) {
-      a = String(al[i][0] || '').replace(/\s+/g, '');
-      b = String(al[i][1] || '').replace(/\s+/g, '');
-      if (a && v.indexOf(a) > -1) v = v.split(a).join(b);
+      a = aliasClean(al[i][0]);
+      b = aliasClean(al[i][1]);
+      /* 이미 지금 표기로 적혀 있으면(예: 위드프리상뜨주상복합/풍림아이원1) 건너뜁니다 */
+      if (!a || a === b || v.indexOf(a) < 0) continue;
+      if (b && v.indexOf(b) > -1) continue;
+      v = v.split(a).join(b);
     }
     return v;
   }
@@ -145,6 +153,22 @@
     var k;
     for (k in state.off) if (Object.prototype.hasOwnProperty.call(state.off, k) && state.off[k]) return true;
     return false;
+  }
+
+  /* 차량별 총 운행 소요시간·거리 (2027학년도 1차 노선도 비고)
+     정류장별 시각이 없을 때 '운행 25분 · 8km' 처럼 보여 줍니다. */
+  function routeMeta(id) {
+    var m = (DEF && DEF.routeMeta) || {};
+    var b = m[id] || {};
+    var v = b[state.period] || null;
+    return (v && (v.minutes || v.km)) ? v : null;
+  }
+  function metaText(m) {
+    if (!m) return '';
+    var parts = [];
+    if (m.minutes) parts.push(m.minutes + '분');
+    if (m.km) parts.push(m.km + 'km');
+    return parts.length ? '운행 ' + parts.join(' · ') : '';
   }
 
   /* -------------------------------------------------------- 원격 노선 읽기 */
@@ -457,6 +481,8 @@
         if (list[j].time && !isZero(list[j])) times.push(list[j].time);
       }
       var range = times.length ? (times[0] + ' ~ ' + times[times.length - 1]) : '시각 미정';
+      /* 시각이 없는 노선도(2027 1차)면 차량 운행 소요시간을 대신 보여 줍니다. */
+      if (!times.length) range = metaText(routeMeta(b.id)) || '시각 미정';
       h += '<div class="bus' + (on ? '' : ' off') + (sel ? ' sel' : '') + '" style="--c:' + esc(b.color) + '">' +
              '<button type="button" class="b-btn" data-solo="' + esc(b.id) + '" aria-pressed="' + (sel ? 'true' : 'false') + '">' +
                '<span class="sw" style="background:' + esc(b.color) + '"></span>' +
@@ -487,9 +513,11 @@
       if (list[j].school) { if (list[j].time) schoolTime = list[j].time; }
       else if (list[j].time && !isZero(list[j])) { if (!firstTime) firstTime = list[j].time; lastTime = list[j].time; }
     }
+    var meta = metaText(routeMeta(b.id));
+    var anyTime = !!(firstTime || lastTime || schoolTime);
     var dirTxt = state.period === 'am'
-      ? '정류장 → 유치원' + (schoolTime ? ' (' + schoolTime + ' 도착)' : '')
-      : '유치원 출발 → 정류장' + (firstTime ? ' (첫 정류장 ' + firstTime + ')' : '');
+      ? '정류장 → 유치원' + (schoolTime ? ' (' + schoolTime + ' 도착)' : (meta ? ' · ' + meta : ''))
+      : '유치원 출발 → 정류장' + (firstTime ? ' (첫 정류장 ' + firstTime + ')' : (meta ? ' · ' + meta : ''));
 
     for (j = 0; j < list.length; j++) {
       var e = list[j];
@@ -509,7 +537,7 @@
                 (desc ? '<span class="d-desc">' + esc(desc) + '</span>' : '') +
                 (isZero(e) ? '<span class="d-desc">탑승 0명 · 지나가기만 하는 정류장</span>' : '') + '</span>' +
               '<span class="d-tm' + (isZero(e) ? ' is-zero' : '') + '">' +
-                esc(e.time || '미정') + (isZero(e) ? ' (0명)' : '') + '</span>' +
+                esc(e.time || (anyTime ? '미정' : '—')) + (isZero(e) ? ' (0명)' : '') + '</span>' +
             '</li>';
     }
     box.innerHTML = '<h3><span class="sw" style="background:' + esc(b.color) + '"></span>' +
@@ -517,6 +545,7 @@
                       '<span class="d-tm" style="margin-left:auto;font-size:12px">정류장 ' + order + '곳</span></h3>' +
                     '<p class="hint dim" style="margin:-4px 0 7px">' + esc(dirTxt) + '</p>' +
                     '<ol class="seq">' + li + '</ol>' +
+                    (anyTime ? '' : '<p class="hint dim">정류장별 출발 시각은 아직 정해지지 않았어요. 확정되면 알려 드립니다.</p>') +
                     '<p class="hint dim">정류장을 누르면 지도에서 그 자리로 이동합니다.</p>';
   }
 

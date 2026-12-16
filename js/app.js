@@ -53,14 +53,33 @@
     return String(s == null ? '' : s).replace(/\s+/g, '').replace(/[·・.]/g, '·').toLowerCase();
   }
   /* 정류장 이름의 옛 표기를 지금 표기로 맞춥니다.
-     (명단·서버에 옛 이름이 남아 있어도 같은 정류장으로 찾도록) */
-  var STOP_ALIAS = [['리벤루스', '리벨루스']];
+     (명단·서버에 옛 이름이 남아 있어도 같은 정류장으로 찾도록
+      js/stop_coords.js 의 alias 목록과 같은 내용으로 맞춰 둡니다) */
+  var STOP_ALIAS = [
+    ['리벤루스', '리벨루스'],
+    ['프라이엄뷰', '프라임뷰'],
+    ['마스터뷰21단지', '마스터뷰21블록'],
+    ['마스터뷰22·23', '더샵마스터뷰22·23'],
+    ['예듀프레', '에듀포레'],
+    ['그린스케어', '그린스퀘어'],
+    ['캐슬엔', '캐슬앤'],
+    ['파크애비뉴', '파크에비뉴'],
+    ['아크베이', '더샵송도아크베이'],
+    ['풍림아이원1', '위드프리상뜨주상복합/풍림아이원1'],
+    ['웰카운티1,2', '웰카운티1·2'],
+    ['웰카운티3,4', '웰카운티3·4'],
+    ['더프라우2,3', '더프라우2·3'],
+    ['더샾', '더샵']
+  ];
   function stopNorm(s) {
     var v = norm(s), i, a, b;
     for (i = 0; i < STOP_ALIAS.length; i++) {
       a = norm(STOP_ALIAS[i][0]);
       b = norm(STOP_ALIAS[i][1]);
-      if (a && a !== b) v = v.split(a).join(b);
+      /* 이미 지금 표기로 적혀 있으면(예: 위드프리상뜨주상복합/풍림아이원1) 건너뜁니다 */
+      if (!a || a === b || v.indexOf(a) < 0) continue;
+      if (b && v.indexOf(b) > -1) continue;
+      v = v.split(a).join(b);
     }
     return v;
   }
@@ -253,6 +272,34 @@
     var i;
     for (i = 0; i < list.length; i++) if (list[i].school) return list[i];
     return null;
+  }
+
+  /* 차량별 총 운행 소요시간·거리 (1차 예상 노선도 비고)
+     2027학년도 1차 노선도에는 정류장별 시각이 없어 소요시간을 대신 보여 줍니다. */
+  function routeMeta(busId, period) {
+    var m = (DEFAULTS && DEFAULTS.routeMeta) || {};
+    var b = m[busId] || {};
+    var v = b[period] || null;
+    return (v && (v.minutes || v.km)) ? v : null;
+  }
+  function metaText(m) {
+    if (!m) return '';
+    var parts = [];
+    if (m.minutes) parts.push(m.minutes + '분');
+    if (m.km) parts.push(m.km + 'km');
+    return parts.length ? '운행 ' + parts.join(' · ') : '';
+  }
+  /* 어느 한 노선이라도 시각이 적혀 있는지 */
+  function hasAnyTime() {
+    var routes = state.config.routes || {}, id, pk, list, i;
+    for (id in routes) {
+      if (!Object.prototype.hasOwnProperty.call(routes, id)) continue;
+      for (pk = 0; pk < 2; pk++) {
+        list = routes[id][pk ? 'pm' : 'am'] || [];
+        for (i = 0; i < list.length; i++) if (list[i].time) return true;
+      }
+    }
+    return false;
   }
 
   /* ------------------------------------------------------------- supabase */
@@ -564,9 +611,16 @@
     html += busBadge(bus) + '</div>';
 
     html += '<div class="time-wrap">';
-    html += '<span class="time">' + (time ? esc(time) : '시간 미정') + '</span>';
+    html += '<span class="time' + (time ? '' : ' is-tbd') + '">' + (time ? esc(time) : '시간 미정') + '</span>';
     if (time) html += '<span class="time-unit">출발</span>';
     html += '</div>';
+
+    /* 시각이 아직 없는 노선도면 차량 운행 소요시간을 대신 보여 줍니다. */
+    if (!time) {
+      var meta = metaText(routeMeta(busId, period));
+      html += '<div class="route-meta">' + (meta ? esc(meta) + ' · ' : '') +
+        '정류장별 출발 시각은 확정되면 안내드립니다.</div>';
+    }
 
     html += '<div class="stop-name">' + esc(shownStop || '정류장 미지정') + '</div>';
     if (info.desc) html += '<div class="stop-desc">' + esc(info.desc) + '</div>';
@@ -606,7 +660,13 @@
     html += '</div>';
     html += rideCard(stu, 'am');
     html += rideCard(stu, 'pm');
-    html += '<p class="result-foot">표시된 시각은 각 정류장에서 차량이 출발하는 시각입니다.</p>';
+    var notice = (DEFAULTS && DEFAULTS.routesNotice) || '';
+    if (hasAnyTime()) {
+      html += '<p class="result-foot">표시된 시각은 각 정류장에서 차량이 출발하는 시각입니다.</p>';
+    } else {
+      html += '<p class="result-foot">' + esc(notice || '2027학년도 1차 예상 노선 기준입니다.') +
+        '<br>정류장별 출발 시각은 확정되는 대로 안내드립니다.</p>';
+    }
 
     var box = $('result');
     box.innerHTML = html;
