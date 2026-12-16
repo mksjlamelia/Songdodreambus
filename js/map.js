@@ -95,17 +95,30 @@
     return (L + 0.05) / 0.05 > 4.5;
   }
 
-  function mergeConfig(base, saved) {
+  /* 정류장 설명·사진 합치기
+     preferBase: 앱의 노선 파일(js/data.js)이 서버 저장본보다 새 노선도일 때 true.
+     이때는 새 노선도에 적힌 상세 위치(data.js 설명)를 쓰고,
+     관리자 화면에서 올린 사진(data:…)은 그대로 살립니다. */
+  function mergeStops(baseStops, savedStops, preferBase) {
+    var out = baseStops || {}, k;
+    if (!savedStops || typeof savedStops !== 'object') return out;
+    for (k in savedStops) {
+      if (!Object.prototype.hasOwnProperty.call(savedStops, k)) continue;
+      var sv = savedStops[k] || { desc: '', photo: '' };
+      var bv = out[k];
+      if (!bv) { out[k] = sv; continue; }
+      var photo = (sv.photo && sv.photo.indexOf('data:') === 0) ? sv.photo : (bv.photo || sv.photo);
+      var desc = (preferBase && bv.desc) ? bv.desc : (sv.desc || bv.desc || '');
+      out[k] = { desc: desc, photo: photo };
+    }
+    return out;
+  }
+
+  function mergeConfig(base, saved, preferBaseStops) {
     var out = clone(base);
     if (!saved || typeof saved !== 'object') return out;
     if (saved.routes && Object.keys(saved.routes).length) out.routes = saved.routes;
-    if (saved.stops) {
-      out.stops = out.stops || {};
-      for (var k in saved.stops) {
-        if (!Object.prototype.hasOwnProperty.call(saved.stops, k)) continue;
-        out.stops[k] = saved.stops[k] || { desc: '', photo: '' };
-      }
-    }
+    if (saved.stops) out.stops = mergeStops(out.stops || {}, saved.stops, !!preferBaseStops);
     if (saved.buses && saved.buses.length === 8) out.buses = saved.buses;
     return out;
   }
@@ -206,7 +219,7 @@
             /* DB에 저장된 노선이 이 파일(data.js)보다 오래된 옛날 노선이면
                기본 노선을 그대로 씁니다. (정류장 설명·사진만 DB 값 반영)
                관리자 화면에서 노선을 새로 저장하면 DB 시각이 더 최근이 되어 DB 노선을 씁니다. */
-            state.config = mergeConfig(DEF, { stops: row.stops });
+            state.config = mergeConfig(DEF, { stops: row.stops }, true);
             state.source = 'default-newer';
             state.dbAt = row.updated_at || '';
           } else {

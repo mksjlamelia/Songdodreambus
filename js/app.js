@@ -197,15 +197,24 @@
   function mergeConfig(base, saved) {
     var out = clone(base);
     if (!saved || typeof saved !== 'object') return out;
+    /* 앱의 노선 파일(data.js)이 서버 저장본보다 새 노선도인가 */
+    var fileNewer = !!(saved.updated_at && fileRoutesNewer(saved.updated_at));
     if (saved.routes && Object.keys(saved.routes).length) {
       /* 서버 저장본이 앱에 들어 있는 노선(data.js)보다 오래되었으면 앱의 최신 노선을 씁니다.
          관리자 화면에서 노선을 저장하면 서버 시각이 더 최근이 되어 서버 노선을 씁니다. */
-      if (!saved.updated_at || !fileRoutesNewer(saved.updated_at)) out.routes = saved.routes;
+      if (!saved.updated_at || !fileNewer) out.routes = saved.routes;
     }
     if (saved.stops) {
       for (var k in saved.stops) {
         if (!Object.prototype.hasOwnProperty.call(saved.stops, k)) continue;
-        out.stops[k] = saved.stops[k] || { desc: '', photo: '' };
+        var sv = saved.stops[k] || { desc: '', photo: '' };
+        var bv = out.stops[k];
+        if (!bv) { out.stops[k] = sv; continue; }
+        /* 관리자 화면에서 올린 사진(data:…)은 그대로 살립니다. */
+        var photo = (sv.photo && sv.photo.indexOf('data:') === 0) ? sv.photo : (bv.photo || sv.photo);
+        /* 앱 노선 파일이 더 새로우면 그 노선도에 적힌 상세 위치를 씁니다. */
+        var desc = (fileNewer && bv.desc) ? bv.desc : (sv.desc || bv.desc || '');
+        out.stops[k] = { desc: desc, photo: photo };
       }
     }
     if (saved.escorts) out.escorts = saved.escorts;
