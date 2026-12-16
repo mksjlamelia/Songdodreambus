@@ -467,6 +467,9 @@
     },
     saveConfig: function (pin, cfg) {
       if (state.mode === 'demo') {
+        /* 데모에 저장한 시각을 함께 남겨, 나중에 앱의 노선 파일(data.js)이 더 새로우면
+           옛 데모 노선 대신 새 노선도를 보여 줍니다. */
+        cfg.updated_at = new Date().toISOString();
         if (!writeLS(LS.config, cfg)) {
           return Promise.reject(new Error('브라우저 저장 공간이 부족해요. 사진 수를 줄이거나 JSON으로 백업해 주세요.'));
         }
@@ -2047,7 +2050,10 @@
       /* 예전에 저장된 데모 명단에 없던 조회 기록 칸을 0 으로 맞춥니다. */
       state.students.forEach(function (s) { s.view_count = viewCountOf(s); });
       if (!readLS(LS.students, null)) writeLS(LS.students, state.students);
-      state.config = mergeConfig(DEFAULTS, readLS(LS.config, null));
+      var lsCfg = readLS(LS.config, null);
+      /* 예전 데모 저장본(저장 시각 없음)은 옛 노선으로 보고, 새 노선도(data.js)를 씁니다. */
+      if (lsCfg && !lsCfg.updated_at) lsCfg.updated_at = '2000-01-01T00:00:00+09:00';
+      state.config = mergeConfig(DEFAULTS, lsCfg);
     } else {
       state.config = mergeConfig(DEFAULTS, null);
       loadRemoteConfig();
