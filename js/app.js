@@ -71,8 +71,26 @@
     ['더프라우2,3', '더프라우2·3'],
     ['더샾', '더샵']
   ];
+  /* 관리자 화면·엑셀에서 정류장 이름을 바꾼 기록(옛 이름 → 새 이름).
+     stops 의 예약 키(#renames)에 함께 저장해 두고, 학부모 명단·지도 좌표 등
+     옛 이름이 남아 있는 곳에서도 새 정류장을 찾는 데 씁니다. */
+  var RENAME_KEY = '#renames';
+  function hasOwn(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
+  function renameMap() {
+    var st = state.config && state.config.stops;
+    var r = st && st[RENAME_KEY];
+    return (r && typeof r === 'object') ? r : {};
+  }
   function stopNorm(s) {
-    var v = norm(s), i, a, b;
+    var v = norm(s), i, a, b, rm = renameMap(), k, pass, hit;
+    /* 이름을 바꾼 정류장의 옛 이름이면 새 이름으로 맞춥니다 (예: 센터니얼 → 센터니어, 여러 번 바뀐 경우는 이어 따라감) */
+    for (pass = 0; pass < 5; pass++) {
+      hit = false;
+      for (k in rm) {
+        if (hasOwn(rm, k) && norm(k) === v && rm[k]) { v = norm(rm[k]); hit = true; break; }
+      }
+      if (!hit) break;
+    }
     for (i = 0; i < STOP_ALIAS.length; i++) {
       a = norm(STOP_ALIAS[i][0]);
       b = norm(STOP_ALIAS[i][1]);
@@ -216,6 +234,13 @@
         var desc = (fileNewer && bv.desc) ? bv.desc : (sv.desc || bv.desc || '');
         out.stops[k] = { desc: desc, photo: photo };
       }
+      /* 이름을 바꾼 정류장(#renames)의 옛 칸이 기본값(data.js)에 남아 있으면 지웁니다 */
+      var rm0 = out.stops[RENAME_KEY];
+      if (rm0 && typeof rm0 === 'object') {
+        for (var rk0 in rm0) {
+          if (hasOwn(rm0, rk0) && rm0[rk0] && hasOwn(out.stops, rk0) && hasOwn(out.stops, rm0[rk0])) delete out.stops[rk0];
+        }
+      }
     }
     if (saved.escorts) out.escorts = saved.escorts;
     if (saved.buses && saved.buses.length === 8) out.buses = saved.buses;
@@ -249,10 +274,16 @@
   }
   /* 같은 정류장의 다른 표기가 저장돼 있으면 그 키를 씁니다. */
   function stopKey(name) {
-    if (Object.prototype.hasOwnProperty.call(state.config.stops, name)) return name;
-    var n = stopNorm(name), k;
+    var rm = renameMap(), k;
+    /* 이름을 바꾼 정류장의 옛 이름이면 새 이름 칸을 씁니다 */
+    for (k in rm) {
+      if (hasOwn(rm, k) && norm(k) === norm(name) && rm[k] && rm[k] !== name && state.config.stops[rm[k]]) return rm[k];
+    }
+    if (hasOwn(state.config.stops, name)) return name;
+    var n = stopNorm(name);
     for (k in state.config.stops) {
-      if (Object.prototype.hasOwnProperty.call(state.config.stops, k) && stopNorm(k) === n) return k;
+      if (k === RENAME_KEY) continue;
+      if (hasOwn(state.config.stops, k) && stopNorm(k) === n) return k;
     }
     return name;
   }
@@ -328,11 +359,15 @@
       headers['Authorization'] = 'Bearer ' + key;
     }
 
-    return fetch(sbBase() + path, {
+    var fetchOpts = {
       method: opts.method || 'GET',
       headers: headers,
       body: opts.body ? JSON.stringify(opts.body) : undefined
-    }).then(function (res) {
+    };
+    /* 노선을 저장한 직후 새로고침했을 때 휴대폰 브라우저가 예전 응답을 보여 주지 않도록 */
+    if (!opts.method || opts.method === 'GET') fetchOpts.cache = 'no-store';
+
+    return fetch(sbBase() + path, fetchOpts).then(function (res) {
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { data = text; }
@@ -1239,6 +1274,9 @@
       delete state.config.escorts[busId];
     }
 
+    var beforeRoutes = clone(state.config.routes);
+    var descSeen = {};   /* 정류장명 -> { prev: 원래 설명, values: [목록별 입력값] } */
+
     ['am', 'pm'].forEach(function (period) {
       var rows = $('route-' + period).querySelectorAll('.stop-row');
       var arr = [];
@@ -1262,7 +1300,10 @@
         }
         var name = stopEl.value.trim();
         if (!name) return;
-        if (descEl) stopInfo(name).desc = descEl.value.trim();
+        if (descEl) {
+          if (!descSeen[name]) descSeen[name] = { prev: peekStopDesc(name), values: [] };
+          descSeen[name].values.push(descEl.value.trim());
+        }
         var entry = { stop: name, time: timeEl ? normalizeTime(timeEl.value) : '' };
         var prev = prevOf(name);
         if (prev && prev.pax === 0 && firstHhmm(prev.time) === entry.time) entry.pax = 0;
@@ -1271,16 +1312,34 @@
       if (!state.config.routes[busId]) state.config.routes[busId] = { am: [], pm: [] };
       state.config.routes[busId][period] = arr;
     });
+
+    /* 같은 정류장이 등원·하원 목록에 두 번 나올 때: 한쪽 칸만 고쳤으면 고친 값을 씁니다.
+       (예전에는 뒤에 읽은 하원 칸의 옛 값이 늘 덮어써서 수정이 되돌아갔습니다) */
+    Object.keys(descSeen).forEach(function (name) {
+      var rec = descSeen[name], changed = [], seenC = {}, i, v;
+      for (i = 0; i < rec.values.length; i++) {
+        v = rec.values[i];
+        if (v !== rec.prev && !seenC[v]) { seenC[v] = 1; changed.push(v); }
+      }
+      var finalV = rec.values[rec.values.length - 1];
+      if (changed.length === 1) finalV = changed[0];
+      stopInfo(name).desc = finalV;
+    });
+
+    /* 정류장 이름이 바뀌었으면 사진·상세위치를 새 이름으로 옮기고 옛 이름 → 새 이름 별칭을 남깁니다 */
+    var rn = findStopRenames(beforeRoutes, state.config.routes);
+    applyStopRenames(rn.renames);
+    return rn;
   }
 
   function saveRoutes() {
-    collectRoutesFromDOM();
+    var rn = collectRoutesFromDOM();
     var msg = $('route-msg');
     Store.saveConfig(state.pin, state.config).then(function () {
       state.remoteConfigEmpty = false;
       updateSeedBox();
       msg.hidden = false; msg.className = 'msg ok';
-      msg.textContent = '저장했어요.';
+      msg.textContent = '저장했어요.' + renameNote(rn);
       renderRoutes();
     }).catch(function (err) {
       msg.hidden = false; msg.className = 'msg err';
@@ -1362,6 +1421,7 @@
       resolveBus: function (name) { var b = busByName(name); return b ? b.id : ''; },
       buses: state.config.buses,
       existingRoutes: state.config.routes,
+      existingStops: state.config.stops,
       schoolName: '유치원 도착'
     };
   }
@@ -1380,6 +1440,106 @@
       });
     });
     return out;
+  }
+
+  /* 노선에 나오는 정류장 이름 + 예전에 바뀐 옛 이름(별칭) — 사진 파일명 매칭용 */
+  function collectPhotoStopNames() {
+    var names = collectStopNames(), rm = renameMap(), k;
+    for (k in rm) {
+      if (!hasOwn(rm, k) || !rm[k]) continue;
+      if (names.indexOf(rm[k]) >= 0 && names.indexOf(k) < 0) names.push(k);
+    }
+    return names;
+  }
+
+  /* 정류장의 지금 상세 위치 (항목을 새로 만들지 않고 읽기만 함) */
+  function peekStopDesc(name) {
+    var s = state.config.stops[stopKey(name)];
+    return (s && s.desc) || '';
+  }
+
+  /* 노선 전체에 쓰인 정류장 이름 집합 (stopNorm 키 -> 실제 표기) */
+  function stopNormsOf(routes) {
+    var set = {}, id, pk, i, list;
+    routes = routes || {};
+    for (id in routes) {
+      if (!hasOwn(routes, id)) continue;
+      for (pk = 0; pk < 2; pk++) {
+        list = routes[id][pk ? 'pm' : 'am'] || [];
+        for (i = 0; i < list.length; i++) {
+          if (!list[i].school && list[i].stop) set[stopNorm(list[i].stop)] = list[i].stop;
+        }
+      }
+    }
+    return set;
+  }
+
+  /* 정류장 이름 변경(개명) 찾기
+     같은 차량·구간(등원/하원)의 같은 자리에서 이름만 바뀌었고,
+     옛 이름이 다른 노선 어디에도 남아 있지 않고 새 이름이 원래 없던 이름이면 '이름 바뀜'으로 봅니다.
+     (한쪽 구간만 바꿔 옛 이름이 다른 구간에 그대로 남아 있으면 partial 로 알려 줍니다) */
+  function findStopRenames(oldRoutes, newRoutes) {
+    var oldSet = stopNormsOf(oldRoutes), newSet = stopNormsOf(newRoutes);
+    var renames = [], partial = [];
+    (state.config.buses || []).forEach(function (b) {
+      ['am', 'pm'].forEach(function (pk) {
+        var a = [], c = [], i, j;
+        var oa = ((oldRoutes || {})[b.id] || {})[pk] || [];
+        var nc = ((newRoutes || {})[b.id] || {})[pk] || [];
+        oa.forEach(function (e) { if (!e.school) a.push(e); });
+        nc.forEach(function (e) { if (!e.school) c.push(e); });
+        if (a.length !== c.length) return;
+        for (i = 0; i < a.length; i++) {
+          var from = String(a[i].stop || ''), to = String(c[i].stop || '');
+          if (!from || !to || stopNorm(from) === stopNorm(to)) continue;
+          var fullRename = !oldSet[stopNorm(to)] && !newSet[stopNorm(from)];
+          if (fullRename) {
+            var dup = false;
+            for (j = 0; j < renames.length; j++) if (renames[j].from === from && renames[j].to === to) dup = true;
+            if (!dup) renames.push({ from: from, to: to });
+          } else {
+            partial.push({ bus: b.name, period: pk, from: from, to: to });
+          }
+        }
+      });
+    });
+    return { renames: renames, partial: partial };
+  }
+
+  /* 이름을 바꾼 정류장의 사진·상세위치를 새 이름 칸으로 옮기고, 옛 이름 → 새 이름 별칭을 남깁니다.
+     (학부모 명단 bus_students·지도 좌표는 옛 이름을 쓰고 있어도 stopNorm·alias 로 새 이름 정류장을 찾음) */
+  function applyStopRenames(renames) {
+    if (!renames || !renames.length) return;
+    var st = state.config.stops;
+    var rm = (st[RENAME_KEY] && typeof st[RENAME_KEY] === 'object') ? st[RENAME_KEY] : {};
+    renames.forEach(function (r) {
+      var fromKey = hasOwn(st, r.from) ? r.from : null, k;
+      if (!fromKey) {
+        var nf = norm(r.from);
+        for (k in st) {
+          if (k === RENAME_KEY || !hasOwn(st, k)) continue;
+          if (norm(k) === nf) { fromKey = k; break; }
+        }
+      }
+      var dst = stopInfo(r.to);
+      var src = fromKey ? st[fromKey] : null;
+      if (src) {
+        if (!dst.photo && src.photo) dst.photo = src.photo;
+        if (!dst.desc && src.desc) dst.desc = src.desc;
+      }
+      rm[r.from] = r.to;
+      if (fromKey && fromKey !== r.to) delete st[fromKey];
+    });
+    st[RENAME_KEY] = rm;
+  }
+
+  /* 저장 결과 안내문에 붙일 이름 변경 요약 */
+  function renameNote(rn) {
+    var s = '';
+    if (rn && rn.renames && rn.renames.length) {
+      s += ' (정류장 이름 바뀜: ' + rn.renames.map(function (r) { return r.from + ' → ' + r.to; }).join(', ') + ')';
+    }
+    return s;
   }
 
   function todayStamp() {
@@ -1513,7 +1673,8 @@
       var e = P.parseVehicleRows(vehicleRows, routeXlsxOpts());
       if (e.count) esc = e;
     }
-    state.routePreview = { res: res, esc: esc, fileName: fileName };
+    state.routePreview = { res: res, esc: esc, fileName: fileName,
+      renames: findStopRenames(state.config.routes, res.routes) };
     showRouteFileMsg('', '');
     renderRoutePreview();
   }
@@ -1532,9 +1693,34 @@
       html += '<ul class="preview-list">';
       sum.perBus.forEach(function (b) {
         html += '<li><span class="bus-name">' + esc(b.name) + '</span> 등원 ' + b.amOld + '→' + b.amNew +
-          ' · 하원 ' + b.pmOld + '→' + b.pmNew + (b.changed ? '' : ' (그대로)') + '</li>';
+          ' · 하원 ' + b.pmOld + '→' + b.pmNew + (b.changed ? '' : ' (노선 그대로)') + '</li>';
       });
       html += '</ul>';
+
+      /* 승하차위치(설명)가 바뀌는 정류장 */
+      var descChanged = [];
+      Object.keys(res.stopsDesc || {}).forEach(function (nm) {
+        if (res.stopsDesc[nm] !== peekStopDesc(nm)) descChanged.push(nm);
+      });
+      if (descChanged.length) {
+        html += '<p class="preview-line">승하차위치 ' + descChanged.length + '곳 바뀜: ' +
+          esc(descChanged.slice(0, 6).join(', ')) + (descChanged.length > 6 ? ' 외 ' + (descChanged.length - 6) + '곳' : '') + '</p>';
+      }
+
+      /* 정류장 이름이 바뀌는 곳 */
+      var rn = pv.renames || { renames: [], partial: [] };
+      if (rn.renames.length) {
+        html += '<p class="preview-line">정류장 이름 바뀜: ' +
+          rn.renames.map(function (r) { return esc(r.from) + ' → ' + esc(r.to); }).join(', ') +
+          '<br><span class="hint">사진·상세위치는 새 이름으로 옮기고, 옛 이름으로 저장된 유아 명단·지도 좌표도 새 이름으로 이어 줍니다.</span></p>';
+      }
+      if (rn.partial.length) {
+        html += '<p class="msg">확인: 이름이 한쪽 구간만 바뀐 곳이 있어요. 같은 정류장이면 등원·하원 줄을 함께 고쳐 주세요.<br>' +
+          rn.partial.slice(0, 6).map(function (q) {
+            return esc(q.bus + ' ' + (q.period === 'am' ? '등원' : '하원') + ': ' + q.from + ' → ' + q.to +
+              ' (다른 구간에는 “' + q.from + '”가 그대로)');
+          }).join('<br>') + '</p>';
+      }
     }
 
     if (pv.esc && pv.esc.count) {
@@ -1557,10 +1743,14 @@
     }
 
     html += '<p class="hint">적용하면 저장된 노선이 바뀌고 학부모 화면에 바로 반영됩니다.\n' +
-      '정류장 사진은 정류장 이름이 같으면 그대로 유지됩니다.</p>';
+      '정류장 사진은 정류장 이름이 같으면 그대로 유지되고, 이름을 바꾸면 새 이름으로 옮겨집니다.</p>';
+    var blocked = !!(res.errors && res.errors.length);
+    if (blocked) {
+      html += '<p class="hint">적용할 수 없는 줄이 있어 아직 적용할 수 없어요. 위 오류를 고친 파일을 다시 올려 주세요.</p>';
+    }
     html += '<div class="btn-row">';
     html += '<button id="route-xlsx-apply" class="btn btn-primary btn-sm" type="button"' +
-      ((!sum || !sum.buses) ? ' disabled' : '') + '>이 내용으로 적용하기</button>';
+      ((!sum || !sum.buses || blocked) ? ' disabled' : '') + '>이 내용으로 적용하기</button>';
     html += '<button id="route-xlsx-cancel" class="btn btn-ghost btn-sm" type="button">취소</button>';
     html += '</div>';
 
@@ -1580,11 +1770,15 @@
     var pv = state.routePreview;
     if (!pv || !pv.res || !pv.res.summary || !pv.res.summary.buses) return;
     var res = pv.res;
+    if (res.errors && res.errors.length) return;   /* 적용할 수 없는 줄이 있으면 적용하지 않습니다 */
     var snapshot = clone(state.config);
 
     Object.keys(res.routes).forEach(function (id) { state.config.routes[id] = res.routes[id]; });
     Object.keys(res.stopsDesc).forEach(function (name) { stopInfo(name).desc = res.stopsDesc[name]; });
     collectStopNames().forEach(function (name) { stopInfo(name); });     /* 새 정류장은 빈 항목으로 */
+    /* 정류장 이름을 바꿨으면 사진·상세위치를 새 이름으로 옮기고 옛 이름 → 새 이름 별칭을 남깁니다 */
+    var rn = findStopRenames(snapshot.routes, state.config.routes);
+    applyStopRenames(rn.renames);
     if (pv.esc && pv.esc.escorts) {
       Object.keys(pv.esc.escorts).forEach(function (id) { state.config.escorts[id] = pv.esc.escorts[id]; });
     }
@@ -1598,7 +1792,7 @@
       renderBusChips();
       renderRoutes();
       closeRoutePreview();
-      showRouteXlsxMsg('노선 엑셀을 적용했어요. 학부모 화면에도 바로 반영됩니다.', 'ok');
+      showRouteXlsxMsg('노선 엑셀을 적용했어요. 학부모 화면에도 바로 반영됩니다.' + renameNote(rn), 'ok');
     }).catch(function (err) {
       state.config = snapshot;
       renderBusChips();
@@ -1629,7 +1823,7 @@
     state.photoUndo = null;
 
     if (!files.length) { showBulkPhotoMsg('사진 파일(jpg·png 등)을 골라 주세요.', 'err'); return; }
-    var names = collectStopNames();
+    var names = collectPhotoStopNames();
     if (!names.length) {
       showBulkPhotoMsg('먼저 노선을 저장해 주세요. 노선에 있는 정류장 이름과 사진 파일 이름을 맞춥니다.', 'err');
       return;

@@ -82,7 +82,27 @@
     }
     return v;
   }
-  function nk(s) { return applyAlias(normBase(s)); }
+  /* 관리자 화면·엑셀에서 정류장 이름을 바꾼 기록(stops['#renames']: 옛 이름 → 새 이름).
+     좌표는 옛 이름으로 저장돼 있으므로, 새 이름으로 찾으면 옛 이름(좌표 키)으로 되돌려 찾습니다. */
+  var DYN_COORD = {};
+  function nkBase(s) { return applyAlias(normBase(s)); }
+  function nk(s) {
+    var v = nkBase(s), n = 0;
+    /* 이름을 여러 번 바꿨으면 옛 이름까지 이어 따라갑니다 */
+    while (DYN_COORD[v] && DYN_COORD[v] !== v && n < 5) { v = DYN_COORD[v]; n++; }
+    return v;
+  }
+  function rebuildDynCoords() {
+    DYN_COORD = {};
+    var st = state.config && state.config.stops;
+    var r = st && st['#renames'];
+    var k;
+    if (!r || typeof r !== 'object') return;
+    for (k in r) {
+      if (!Object.prototype.hasOwnProperty.call(r, k) || !r[k]) continue;
+      DYN_COORD[nkBase(r[k])] = nkBase(k);
+    }
+  }
 
   /* 밝은 색 위에는 어두운 글자 */
   function inkDark(color) {
@@ -198,6 +218,8 @@
     }
 
     var opts = { headers: headers };
+    /* 노선을 저장한 직후 예전 응답이 남지 않도록 */
+    opts.cache = 'no-store';
     var ctl = null, timer = null;
     if (window.AbortController) {
       ctl = new AbortController();
@@ -226,6 +248,7 @@
             state.config = mergeConfig(DEF, row);
             state.source = 'db';
           }
+          rebuildDynCoords();
         }
       })
       .catch(function () { /* 실패하면 내장 기본 노선 그대로 사용 */ });

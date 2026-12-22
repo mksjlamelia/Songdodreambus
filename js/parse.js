@@ -459,6 +459,7 @@
     var errors = [], warnings = [], notes = [];
     var buckets = {};
     var stopsDesc = {};
+    var descHits = {};   /* 정류장명 -> [{ row, desc }] (등원·하원 줄 모두) */
     var seenBus = {};
     var r, periodKey, busId;
 
@@ -499,10 +500,14 @@
       var school = isSchoolStop(stopRaw);
       var entry;
       if (school) {
+        if (norm(stopRaw) !== norm(schoolName)) {
+          warnings.push(rowNo + '번째 줄: “' + stopRaw + '”은(는) 이름에 “유치원”·“학교”가 들어가 유치원 도착 줄로 처리했어요. 일반 정류장이면 이름을 바꿔 주세요.');
+        }
         entry = { stop: schoolName, time: normalizeTime(timeRaw), school: true };
       } else {
         entry = { stop: stopRaw, time: normalizeTime(timeRaw) };
-        if (descRaw) stopsDesc[stopRaw] = descRaw;
+        if (!descHits[stopRaw]) descHits[stopRaw] = [];
+        descHits[stopRaw].push({ row: rowNo, desc: descRaw });
       }
       entry._order = /^\d+(\.\d+)?$/.test(orderRaw) ? parseFloat(orderRaw) : null;
       entry._seq = r;
@@ -512,6 +517,31 @@
       buckets[busId][periodKey].push(entry);
       seenBus[busId] = true;
     }
+
+    /* 승하차위치(설명) 정리
+       같은 정류장이 등원·하원 두 줄에 나오므로, 두 줄의 값이 다르면 "바뀐 줄"의 값을 씁니다.
+       (예전에는 파일에서 뒤에 나오는 줄이 무조건 이겨서, 한 줄만 고친 설명이 조용히 되돌아갔습니다) */
+    var existingStops = opts.existingStops || {};
+    Object.keys(descHits).forEach(function (name) {
+      var hits = descHits[name];
+      var prevHit = existingStops[name];
+      var prev = (prevHit && typeof prevHit === 'object') ? (prevHit.desc || '') : '';
+      var nonEmpty = [], seenV = {}, changed = [], seenC = {}, i, v;
+      for (i = 0; i < hits.length; i++) {
+        v = hits[i].desc;
+        if (v && !seenV[v]) { seenV[v] = 1; nonEmpty.push(v); }
+        if (v && v !== prev && !seenC[v]) { seenC[v] = 1; changed.push(v); }
+      }
+      if (!nonEmpty.length) return;                 /* 모두 빈 칸이면 기존 설명 유지 */
+      if (nonEmpty.length === 1) { stopsDesc[name] = nonEmpty[0]; return; }
+      if (changed.length === 1) { stopsDesc[name] = changed[0]; return; }
+      /* 서로 다른 값이 섞여 있고 어느 쪽이 고친 값인지 가릴 수 없으면 마지막 줄 + 확인 안내 */
+      var last = '';
+      for (i = hits.length - 1; i >= 0; i--) if (hits[i].desc) { last = hits[i].desc; break; }
+      stopsDesc[name] = last;
+      warnings.push('정류장 “' + name + '”의 승하차위치가 줄마다 달라요(' +
+        nonEmpty.map(function (x) { return '“' + x + '”'; }).join(' / ') + '). 마지막 줄의 값을 씁니다.');
+    });
 
     var routes = {};
     var perBus = [];
@@ -721,8 +751,8 @@
       ['3. 차량명은 빨강차 · 주황차 · 노랑차 · 초록차 · 파랑차 · 보라차 · 분홍차 · 회색차 중 하나로 적어 주세요.'],
       ['4. 시간은 08:31 처럼 적어 주세요. 비워 두어도 됩니다. (8시31분, 831 도 알아서 바꿉니다)'],
       ['5. 순서는 정류장이 도는 차례입니다. 비어 있으면 위에서부터 차례로 봅니다.'],
-      ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 비우면 기존 설명이 그대로 남습니다.'],
-      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진은 그대로 유지됩니다.'],
+      ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 등원·하원 줄 중 한쪽만 고쳐도 바뀐 값이 반영됩니다. 비우면 기존 설명이 그대로 남습니다.'],
+      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진은 그대로 유지되고, 이름을 바꾸면 사진·상세위치가 새 이름으로 함께 옮겨집니다.'],
       ['8. 파일에 없는 차량이나 등원/하원 줄은 기존 노선을 그대로 둡니다. (지우려면 관리자 화면에서 직접 지워 주세요)'],
       ['9. “유치원 도착” 줄은 지우지 마세요. 없으면 기존 시각으로 채웁니다.'],
       ['10. 같은 정류장 이름을 쓰면 등원·하원이 사진과 위치 설명을 함께 씁니다.'],
