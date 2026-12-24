@@ -13,6 +13,7 @@
   var CFG = window.BUS_CONFIG || {};
   var DEF = window.BUS_DEFAULTS || { buses: [], routes: {}, stops: {} };
   var CO = window.BUS_STOP_COORDS || { stops: {}, alias: [] };
+  var P = window.BUS_PARSE || null;
 
   /* ---------------------------------------------------------------- util */
   function $(id) { return document.getElementById(id); }
@@ -119,19 +120,46 @@
      preferBase: 앱의 노선 파일(js/data.js)이 서버 저장본보다 새 노선도일 때 true.
      이때는 새 노선도에 적힌 상세 위치(data.js 설명)를 쓰고,
      관리자 화면에서 올린 사진(data:…)은 그대로 살립니다. */
+  function mergeStopPair(bv, sv, preferBase) {
+    bv = bv || {}; sv = sv || {};
+    var photo = (sv.photo && sv.photo.indexOf('data:') === 0) ? sv.photo : (bv.photo || sv.photo || '');
+    var desc = (preferBase && bv.desc) ? bv.desc : (sv.desc || bv.desc || '');
+    return { desc: desc || '', photo: photo || '' };
+  }
   function mergeStops(baseStops, savedStops, preferBase) {
     var out = baseStops || {}, k;
     if (!savedStops || typeof savedStops !== 'object') return out;
     for (k in savedStops) {
       if (!Object.prototype.hasOwnProperty.call(savedStops, k)) continue;
-      var sv = savedStops[k] || { desc: '', photo: '' };
+      var sv = savedStops[k];
+      if (!sv || typeof sv !== 'object') continue;
       var bv = out[k];
       if (!bv) { out[k] = sv; continue; }
-      var photo = (sv.photo && sv.photo.indexOf('data:') === 0) ? sv.photo : (bv.photo || sv.photo);
-      var desc = (preferBase && bv.desc) ? bv.desc : (sv.desc || bv.desc || '');
-      out[k] = { desc: desc, photo: photo };
+      var m = mergeStopPair(bv, sv, preferBase);
+      /* 범위별 전용 설정(variants) 합치기 */
+      var bvar = (bv.variants && typeof bv.variants === 'object') ? bv.variants : {};
+      var svar = (sv.variants && typeof sv.variants === 'object') ? sv.variants : {};
+      var keys = {}, has = false, vk;
+      for (vk in bvar) if (Object.prototype.hasOwnProperty.call(bvar, vk)) keys[vk] = 1;
+      for (vk in svar) if (Object.prototype.hasOwnProperty.call(svar, vk)) keys[vk] = 1;
+      var vars = {};
+      for (vk in keys) {
+        if (!Object.prototype.hasOwnProperty.call(keys, vk)) continue;
+        var vm = mergeStopPair(bvar[vk], svar[vk], preferBase);
+        if (vm.desc || vm.photo) { vars[vk] = vm; has = true; }
+      }
+      if (has) m.variants = vars;
+      out[k] = m;
     }
     return out;
+  }
+
+  /* 정류장 이름 + 차량·방향에 맞는 상세위치·사진 (없으면 공통)
+     조회 순서: 차량+등/하원 → 등/하원 → 차량 → 공통 */
+  function stopResolve(name, busId, period) {
+    var st = (state.config.stops && state.config.stops[name]) || {};
+    if (P && P.resolveStopInfo) return P.resolveStopInfo(st, busId, period);
+    return { desc: st.desc || '', photo: st.photo || '', descFrom: st.desc ? 'common' : '', photoFrom: st.photo ? 'common' : '' };
   }
 
   function mergeConfig(base, saved, preferBaseStops) {
@@ -315,14 +343,18 @@
     stopRows = {};
   }
 
-  function popupHtml(name) {
+  function popupHtml(name, focusBusId) {
     var rows = stopRows[name] || [];
-    var st = (state.config.stops && state.config.stops[name]) || {};
+    /* 이 정류장 마커를 누른 차량의 등·하원(현재 방향) 기준 상세위치·사진 */
+    var info = stopResolve(name, focusBusId || null, state.period);
     var h = '<div class="pp"><div class="pp-h">' + esc(name) + '</div>';
-    if (st.desc) h += '<p class="pp-d">' + esc(st.desc) + '</p>';
+    if (info.desc) h += '<p class="pp-d">' + esc(info.desc) + '</p>';
     h += '<div class="pp-rows">';
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i];
+      var ri = stopResolve(name, r.bus.id, state.period);
+      var diffDesc = ri.desc && ri.desc !== info.desc;
+      var diffPhoto = ri.photo && ri.photo !== info.photo;
       h += '<button type="button" class="pp-row" data-gob="' + esc(r.bus.id) + '">' +
              '<span class="sw" style="background:' + esc(r.bus.color) + '"></span>' +
              '<b>' + esc(r.bus.name) + '</b>' +
@@ -330,10 +362,15 @@
                (isZero(r) ? '<span class="pax0">(0명)</span>' : '') + '</span>' +
              '<span class="tm nth">' + r.idx + '번째</span>' +
            '</button>';
+      if (diffDesc || diffPhoto) {
+        h += '<div class="pp-row-extra">' +
+             (diffPhoto ? '<img class="pp-mini" src="' + esc(ri.photo) + '" alt="' + esc(r.bus.name) + ' 정류장 사진" loading="lazy">' : '') +
+             (diffDesc ? '<span>' + esc(ri.desc) + '</span>' : '') + '</div>';
+      }
     }
     h += '</div>';
-    if (st.photo) {
-      h += '<img class="pp-img" src="' + esc(st.photo) + '" alt="' + esc(name) + ' 정류장 사진" loading="lazy">';
+    if (info.photo) {
+      h += '<img class="pp-img" src="' + esc(info.photo) + '" alt="' + esc(name) + ' 정류장 사진" loading="lazy">';
     }
     h += '<p class="pp-n">' + (state.period === 'am' ? '등원' : '하원') + ' 순서 기준입니다.</p>';
     return h;
@@ -445,7 +482,7 @@
           })
         }).addTo(map);
         mk.__bus = 1;
-        mk.bindPopup(popupHtml(st.stop), {
+        mk.bindPopup(popupHtml(st.stop, bus.id), {
           maxWidth: 268, minWidth: 200, offset: [0, -4],
           autoPan: true, autoPanPadding: [26, 64], keepInView: true
         });
@@ -561,8 +598,7 @@
       if (!isS) order++;
       var desc = '';
       if (!isS) {
-        var st = (state.config.stops && state.config.stops[e.stop]) || {};
-        desc = st.desc || '';
+        desc = stopResolve(e.stop, b.id, state.period).desc || '';
         if (state.missing[e.stop]) desc = (desc ? desc + ' · ' : '') + '지도 좌표 없음';
       }
       li += '<li data-stop="' + esc(e.stop) + '" data-school="' + (isS ? '1' : '0') + '"' +

@@ -480,8 +480,22 @@ select.input {
   min-height: 40px; padding: 6px 10px; font-size: 12.5px; white-space: nowrap;
 }
 .stop-thumb { width: 54px; height: 40px; border-radius: 8px; object-fit: cover; background: #E7ECF4; }
-.stop-tools { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+.stop-tools { display: flex; gap: 6px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
 .stop-tools .btn { min-height: 36px; padding: 5px 10px; font-size: 12px; }
+.stop-scope-line { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+.scope-tag {
+  display: inline-block; padding: 2px 8px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 800; line-height: 1.6;
+  background: #EEF2F8; color: var(--ink-2); border: 1px solid #DDE5F0;
+  white-space: nowrap;
+}
+.scope-tag.is-common { background: #F1F5FB; color: var(--ink-3); }
+.scope-tag.is-own { background: #FFF1D9; color: #8A5300; border-color: #F0D7A7; }
+@media (prefers-color-scheme: dark) {
+  .scope-tag { background: #2C3644; color: #C8D2DF; border-color: #3C4959; }
+  .scope-tag.is-common { background: #26303C; color: #9FB0C4; }
+  .scope-tag.is-own { background: #4A3A16; color: #F4D58F; border-color: #6A5322; }
+}
 .school-note { font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
 
 /* ---------- 푸터 ---------- */

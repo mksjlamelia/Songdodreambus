@@ -422,6 +422,45 @@
     return s.indexOf('유치원') >= 0 || s.indexOf('학교도착') >= 0 || s === '학교';
   }
 
+  /* ======================================================================
+     정류장 사진·상세위치 범위별 저장
+     ----------------------------------------------------------------------
+     stops[정류장이름] = {
+       desc, photo,                         // 공통 (모든 차량·등원·하원)
+       variants: {                          // 필요할 때만 따로 저장
+         'am' | 'pm'                      : { desc, photo },  // 등원·하원 따로
+         '<차량id>'                        : { desc, photo },  // 차량별로 따로
+         '<차량id>.am' | '<차량id>.pm'     : { desc, photo }   // 차량+등/하원 따로
+       }
+     }
+     조회 순서(먼저 값이 있는 것): 차량+등/하원 → 등/하원 → 차량 → 공통 */
+  function stopScopeKeys(busId, period) {
+    var keys = [];
+    if (busId && period) keys.push(busId + '.' + period);
+    if (period) keys.push(period);
+    if (busId) keys.push(busId);
+    return keys;
+  }
+
+  function resolveStopInfo(stop, busId, period) {
+    stop = stop || {};
+    var out = { desc: '', photo: '', descFrom: '', photoFrom: '' };
+    var vars = (stop.variants && typeof stop.variants === 'object') ? stop.variants : null;
+    var keys = stopScopeKeys(busId, period), i, v;
+    if (vars) {
+      for (i = 0; i < keys.length; i++) {
+        v = vars[keys[i]];
+        if (!v) continue;
+        if (!out.desc && v.desc) { out.desc = v.desc; out.descFrom = keys[i]; }
+        if (!out.photo && v.photo) { out.photo = v.photo; out.photoFrom = keys[i]; }
+      }
+    }
+    /* 좁은 범위(차량+등/하원 → 등/하원 → 차량)에 값이 없을 때만 공통 값을 씁니다 */
+    if (!out.desc && stop.desc) { out.desc = stop.desc; out.descFrom = 'common'; }
+    if (!out.photo && stop.photo) { out.photo = stop.photo; out.photoFrom = 'common'; }
+    return out;
+  }
+
   function cloneEntries(list) {
     return (list || []).map(function (e) {
       var o = { stop: e.stop, time: e.time || '' };
@@ -446,7 +485,7 @@
     var head = findRouteHeader(rows);
     if (!head) {
       return {
-        ok: false, routes: {}, stopsDesc: {}, errors: [
+        ok: false, routes: {}, stopsDesc: {}, stopsScoped: {}, scopedDesc: [], errors: [
           '노선표에서 머리글(구분·차량명·정류장명)을 찾지 못했어요.\n' +
           '[현재 노선 엑셀 내려받기]로 받은 파일의 “노선표” 시트를 그대로 고쳐 올려 주세요.'
         ], warnings: [], summary: null
@@ -507,7 +546,7 @@
       } else {
         entry = { stop: stopRaw, time: normalizeTime(timeRaw) };
         if (!descHits[stopRaw]) descHits[stopRaw] = [];
-        descHits[stopRaw].push({ row: rowNo, desc: descRaw });
+        descHits[stopRaw].push({ row: rowNo, desc: descRaw, busId: busId, period: periodKey });
       }
       entry._order = /^\d+(\.\d+)?$/.test(orderRaw) ? parseFloat(orderRaw) : null;
       entry._seq = r;
@@ -519,28 +558,69 @@
     }
 
     /* 승하차위치(설명) 정리
-       같은 정류장이 등원·하원 두 줄에 나오므로, 두 줄의 값이 다르면 "바뀐 줄"의 값을 씁니다.
-       (예전에는 파일에서 뒤에 나오는 줄이 무조건 이겨서, 한 줄만 고친 설명이 조용히 되돌아갔습니다) */
+       - 모든 줄이 같은 값(또는 값이 하나)이면 지금처럼 공통 위치(stopsDesc)로 저장합니다.
+       - 등원·하원 또는 차량마다 값이 다르면 공통을 덮어쓰지 않고
+         범위별(등원/하원/차량/차량+등하원) 위치(stopsScoped)로 나눠 저장합니다. */
     var existingStops = opts.existingStops || {};
+    var stopsScoped = {};
+    var scopedDesc = [];
+    function descBaselineOf(rec, vkey) {
+      var parts = String(vkey).split('.');
+      if (parts.length === 2) return resolveStopInfo(rec, parts[0], parts[1]).desc;
+      if (vkey === 'am' || vkey === 'pm') return resolveStopInfo(rec, null, vkey).desc;
+      return resolveStopInfo(rec, vkey, null).desc;
+    }
     Object.keys(descHits).forEach(function (name) {
-      var hits = descHits[name];
-      var prevHit = existingStops[name];
-      var prev = (prevHit && typeof prevHit === 'object') ? (prevHit.desc || '') : '';
-      var nonEmpty = [], seenV = {}, changed = [], seenC = {}, i, v;
+      var all = descHits[name];
+      var hits = [], i, v;
+      for (i = 0; i < all.length; i++) if (all[i].desc) hits.push(all[i]);
+      if (!hits.length) return;                     /* 모두 빈 칸이면 기존 설명 유지 */
+      var nonEmpty = [], seenV = {};
       for (i = 0; i < hits.length; i++) {
         v = hits[i].desc;
-        if (v && !seenV[v]) { seenV[v] = 1; nonEmpty.push(v); }
-        if (v && v !== prev && !seenC[v]) { seenC[v] = 1; changed.push(v); }
+        if (!seenV[v]) { seenV[v] = 1; nonEmpty.push(v); }
       }
-      if (!nonEmpty.length) return;                 /* 모두 빈 칸이면 기존 설명 유지 */
       if (nonEmpty.length === 1) { stopsDesc[name] = nonEmpty[0]; return; }
-      if (changed.length === 1) { stopsDesc[name] = changed[0]; return; }
-      /* 서로 다른 값이 섞여 있고 어느 쪽이 고친 값인지 가릴 수 없으면 마지막 줄 + 확인 안내 */
-      var last = '';
-      for (i = hits.length - 1; i >= 0; i--) if (hits[i].desc) { last = hits[i].desc; break; }
-      stopsDesc[name] = last;
-      warnings.push('정류장 “' + name + '”의 승하차위치가 줄마다 달라요(' +
-        nonEmpty.map(function (x) { return '“' + x + '”'; }).join(' / ') + '). 마지막 줄의 값을 씁니다.');
+
+      /* 값이 여러 가지 → 범위별로 나눠 저장 */
+      var byPeriod = { am: [], pm: [] };
+      for (i = 0; i < hits.length; i++) byPeriod[hits[i].period].push(hits[i]);
+      function distinctOf(list) {
+        var out = [], seen = {}, j;
+        for (j = 0; j < list.length; j++) if (!seen[list[j].desc]) { seen[list[j].desc] = 1; out.push(list[j].desc); }
+        return out;
+      }
+      var plan = {};      /* vkey -> 설명 */
+      var rest = [];
+      ['am', 'pm'].forEach(function (p) {
+        if (!byPeriod[p].length) return;
+        var d = distinctOf(byPeriod[p]);
+        if (d.length === 1) plan[p] = d[0];
+        else { for (var j = 0; j < byPeriod[p].length; j++) rest.push(byPeriod[p][j]); }
+      });
+      /* 같은 방향 안에서도 차량마다 다르면 차량 단위(또는 차량+방향)로 나눕니다 */
+      var restByBus = {};
+      for (i = 0; i < rest.length; i++) {
+        if (!restByBus[rest[i].busId]) restByBus[rest[i].busId] = [];
+        restByBus[rest[i].busId].push(rest[i]);
+      }
+      Object.keys(restByBus).forEach(function (bid) {
+        var list = restByBus[bid], d = distinctOf(list), j;
+        if (d.length === 1) { plan[bid] = d[0]; return; }
+        for (j = 0; j < list.length; j++) plan[bid + '.' + list[j].period] = list[j].desc;
+      });
+
+      var prevRec = existingStops[name] || {};
+      var filtered = {}, keys = [];
+      Object.keys(plan).forEach(function (vk) {
+        if (plan[vk] === descBaselineOf(prevRec, vk)) return;   /* 이미 그 값이면 바꾸지 않음 */
+        filtered[vk] = plan[vk];
+        keys.push(vk);
+      });
+      if (keys.length) {
+        stopsScoped[name] = filtered;
+        scopedDesc.push({ name: name, items: keys.map(function (vk) { return { key: vk, desc: filtered[vk] }; }) });
+      }
     });
 
     var routes = {};
@@ -620,6 +700,8 @@
       ok: !errors.length && !!perBus.length,
       routes: routes,
       stopsDesc: stopsDesc,
+      stopsScoped: stopsScoped,
+      scopedDesc: scopedDesc,
       errors: errors,
       warnings: warnings,
       notes: notes,
@@ -708,7 +790,8 @@
         var n = 0;
         list.forEach(function (e) {
           n++;
-          var info = stops[e.stop] || {};
+          /* 지금 화면에 보이는 상세 위치(차량·등하원 전용 설정 우선, 없으면 공통) */
+          var info = resolveStopInfo(stops[e.stop] || {}, bus.id, pk);
           rows.push([
             pk === 'am' ? '등원' : '하원',
             bus.name,
@@ -751,11 +834,11 @@
       ['3. 차량명은 빨강차 · 주황차 · 노랑차 · 초록차 · 파랑차 · 보라차 · 분홍차 · 회색차 중 하나로 적어 주세요.'],
       ['4. 시간은 08:31 처럼 적어 주세요. 비워 두어도 됩니다. (8시31분, 831 도 알아서 바꿉니다)'],
       ['5. 순서는 정류장이 도는 차례입니다. 비어 있으면 위에서부터 차례로 봅니다.'],
-      ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 등원·하원 줄 중 한쪽만 고쳐도 바뀐 값이 반영됩니다. 비우면 기존 설명이 그대로 남습니다.'],
-      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진은 그대로 유지되고, 이름을 바꾸면 사진·상세위치가 새 이름으로 함께 옮겨집니다.'],
+      ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 줄마다 같은 값이면 공통 위치가 되고, 등원·하원(또는 차량)마다 다르게 적으면 공통을 덮어쓰지 않고 등원/하원(차량)별로 따로 저장됩니다. 비우면 기존 설명이 그대로 남습니다.'],
+      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진과 범위별 설정이 그대로 유지되고, 이름을 바꾸면 새 이름으로 함께 옮겨집니다.'],
       ['8. 파일에 없는 차량이나 등원/하원 줄은 기존 노선을 그대로 둡니다. (지우려면 관리자 화면에서 직접 지워 주세요)'],
       ['9. “유치원 도착” 줄은 지우지 마세요. 없으면 기존 시각으로 채웁니다.'],
-      ['10. 같은 정류장 이름을 쓰면 등원·하원이 사진과 위치 설명을 함께 씁니다.'],
+      ['10. 같은 정류장 이름을 쓰면 등원·하원이 사진과 위치 설명을 함께 씁니다. 등원·하원이 다르면 줄마다 다르게 적어 주세요.'],
       [''],
       ['※ 올리면 먼저 읽은 결과를 보여 주고, [이 내용으로 적용하기]를 눌러야 실제로 저장됩니다.']
     ];
@@ -784,13 +867,68 @@
     return b.trim();
   }
 
+  /* 파일 이름 앞에 붙은 범위 접두어
+     예) 등원_센터니얼.jpg → 등원만 / 하원_센터니얼.jpg → 하원만
+         파랑차_센터니얼.jpg → 파랑차만 / 파랑차_등원_센터니얼.jpg → 파랑차 등원만 */
+  var PERIOD_TOKENS = { '등원': 'am', '오전': 'am', 'am': 'am', '하원': 'pm', '오후': 'pm', 'pm': 'pm' };
+  var BUS_FALLBACK = [
+    ['빨강차', 'red'], ['빨강', 'red'], ['주황차', 'orange'], ['주황', 'orange'],
+    ['노랑차', 'yellow'], ['노랑', 'yellow'], ['초록차', 'green'], ['초록', 'green'],
+    ['파랑차', 'blue'], ['파랑', 'blue'], ['보라차', 'purple'], ['보라', 'purple'],
+    ['분홍차', 'pink'], ['분홍', 'pink'], ['회색차', 'gray'], ['회색', 'gray']
+  ];
+  function photoScopeSplit(base, buses) {
+    var raw = str(base).trim();
+    var parts = raw.split('_');
+    if (parts.length < 2) return { scope: '', stopPart: raw, label: '' };
+    var busId = '', period = '', used = 0, i, tok, hit;
+    while (used < parts.length - 1) {
+      tok = parts[used].replace(/\s+/g, '').toLowerCase();
+      hit = false;
+      if (!period && PERIOD_TOKENS[tok]) { period = PERIOD_TOKENS[tok]; hit = true; }
+      else if (!busId) {
+        if (buses && buses.length) {
+          for (i = 0; i < buses.length; i++) {
+            var nm = str(buses[i].name).replace(/\s+/g, '').toLowerCase();
+            var id = str(buses[i].id).toLowerCase();
+            if (tok === nm || tok === id || tok === nm.replace(/차$/, '')) { busId = buses[i].id; hit = true; break; }
+          }
+        } else {
+          for (i = 0; i < BUS_FALLBACK.length; i++) {
+            if (tok === BUS_FALLBACK[i][0]) { busId = BUS_FALLBACK[i][1]; hit = true; break; }
+          }
+        }
+      }
+      if (!hit) break;
+      used++;
+    }
+    if (!used) return { scope: '', stopPart: raw, label: '' };
+    var scope = (busId && period) ? (busId + '.' + period) : (period || busId);
+    var label = [];
+    if (busId) {
+      var bname = busId;
+      if (buses && buses.length) {
+        for (i = 0; i < buses.length; i++) if (buses[i].id === busId) { bname = buses[i].name; break; }
+      } else {
+        for (i = 0; i < BUS_FALLBACK.length; i++) if (BUS_FALLBACK[i][1] === busId) { bname = BUS_FALLBACK[i][0]; break; }
+      }
+      label.push(bname);
+    }
+    if (period) label.push(period === 'am' ? '등원' : '하원');
+    return { scope: scope, stopPart: parts.slice(used).join('_'), label: label.join('·') };
+  }
+
   /*
     파일 이름 목록과 정류장 이름 목록을 맞춥니다.
     완전 일치 → 특수문자 무시 일치 → 부분 일치(후보가 하나일 때만) 순서입니다.
-    결과: [{ file, base, stop, how, candidates }]
+    파일 이름 앞에 범위 접두어(등원_·하원_·파랑차_·파랑차_등원_ 등)가 있으면
+    접두어를 뺀 이름으로 정류장을 찾고 scope 에 저장 범위를 담습니다.
+    결과: [{ file, base, stop, scope, scopeLabel, how, candidates }]
       how: exact | loose | partial | ambiguous | none | empty
   */
-  function matchPhotoNames(fileNames, stopNames) {
+  function matchPhotoNames(fileNames, stopNames, opts) {
+    opts = opts || {};
+    var buses = opts.buses || null;
     var stops = [], seen = {};
     (stopNames || []).forEach(function (n) {
       var name = str(n).trim();
@@ -801,34 +939,56 @@
 
     return (fileNames || []).map(function (file) {
       var base = photoBase(file);
-      var out = { file: file, base: base, stop: '', how: 'none', candidates: [] };
-      var exact = photoNameKey(base, false), loose = photoNameKey(base, true);
-      if (!loose) { out.how = 'empty'; return out; }
+      var sp = photoScopeSplit(base, buses);
+      var out = { file: file, base: base, stop: '', scope: sp.scope, scopeLabel: sp.label, how: 'none', candidates: [] };
 
-      var i, hits = [];
-      for (i = 0; i < stops.length; i++) if (stops[i].exact === exact) hits.push(stops[i].name);
-      if (hits.length === 1) { out.stop = hits[0]; out.how = 'exact'; return out; }
-      if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
-
-      hits = [];
-      for (i = 0; i < stops.length; i++) if (stops[i].loose === loose) hits.push(stops[i].name);
-      if (hits.length === 1) { out.stop = hits[0]; out.how = 'loose'; return out; }
-      if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
-
-      if (loose.length >= 3) {
-        hits = [];
-        for (i = 0; i < stops.length; i++) if (stops[i].loose.indexOf(loose) >= 0) hits.push(stops[i].name);
-        if (hits.length === 1) { out.stop = hits[0]; out.how = 'partial'; return out; }
-        if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+      function tryMatch(text) {
+        var exact = photoNameKey(text, false), loose = photoNameKey(text, true), i, hits = [];
+        if (!loose) return { how: 'empty', candidates: [] };
+        for (i = 0; i < stops.length; i++) if (stops[i].exact === exact) hits.push(stops[i].name);
+        if (hits.length === 1) return { stop: hits[0], how: 'exact', candidates: [] };
+        if (hits.length > 1) return { how: 'ambiguous', candidates: hits };
 
         hits = [];
-        for (i = 0; i < stops.length; i++) {
-          if (stops[i].loose.length >= 3 && loose.indexOf(stops[i].loose) >= 0) hits.push(stops[i].name);
+        for (i = 0; i < stops.length; i++) if (stops[i].loose === loose) hits.push(stops[i].name);
+        if (hits.length === 1) return { stop: hits[0], how: 'loose', candidates: [] };
+        if (hits.length > 1) return { how: 'ambiguous', candidates: hits };
+
+        if (loose.length >= 3) {
+          hits = [];
+          for (i = 0; i < stops.length; i++) if (stops[i].loose.indexOf(loose) >= 0) hits.push(stops[i].name);
+          if (hits.length === 1) return { stop: hits[0], how: 'partial', candidates: [] };
+          if (hits.length > 1) return { how: 'ambiguous', candidates: hits };
+
+          hits = [];
+          for (i = 0; i < stops.length; i++) {
+            if (stops[i].loose.length >= 3 && loose.indexOf(stops[i].loose) >= 0) hits.push(stops[i].name);
+          }
+          if (hits.length === 1) return { stop: hits[0], how: 'partial', candidates: [] };
+          if (hits.length > 1) return { how: 'ambiguous', candidates: hits };
         }
-        if (hits.length === 1) { out.stop = hits[0]; out.how = 'partial'; return out; }
-        if (hits.length > 1) { out.how = 'ambiguous'; out.candidates = hits; return out; }
+        return null;
       }
 
+      var r1 = tryMatch(sp.stopPart);
+      if (r1 && r1.stop && (r1.how === 'exact' || r1.how === 'loose')) {
+        out.stop = r1.stop; out.how = r1.how; return out;
+      }
+      /* 범위 접두어를 뗀 이름으로 정확히 못 찾으면, 정류장 이름 자체에 밑줄이 들어간 경우로 보고
+         원래 이름 전체를 공통으로 먼저 찾아 봅니다. */
+      if (sp.scope) {
+        var r2 = tryMatch(base);
+        if (r2 && r2.stop && (r2.how === 'exact' || r2.how === 'loose')) {
+          out.stop = r2.stop; out.how = r2.how; out.scope = ''; out.scopeLabel = '';
+          return out;
+        }
+        if (r1 && r1.stop) { out.stop = r1.stop; out.how = r1.how; return out; }
+        if (r1) { out.how = r1.how; out.candidates = r1.candidates || []; }
+        else if (r2) { out.how = r2.how; out.candidates = r2.candidates || []; }
+        return out;
+      }
+      if (r1 && r1.stop) { out.stop = r1.stop; out.how = r1.how; return out; }
+      if (r1) { out.how = r1.how; out.candidates = r1.candidates || []; }
       return out;
     });
   }
@@ -859,8 +1019,11 @@
     guideSheetRows: guideSheetRows,
     isSchoolStop: isSchoolStop,
     countStops: countStops,
+    stopScopeKeys: stopScopeKeys,
+    resolveStopInfo: resolveStopInfo,
     photoNameKey: photoNameKey,
     photoBase: photoBase,
+    photoScopeSplit: photoScopeSplit,
     matchPhotoNames: matchPhotoNames
   };
 
