@@ -379,7 +379,7 @@
     sheetRoute: '노선표',
     sheetVehicle: '차량정보',
     sheetGuide: '안내',
-    cols: ['구분', '차량명', '순서', '정류장명', '시간', '승하차위치'],
+    cols: ['구분', '차량명', '순서', '정류장명', '시간', '승하차위치', '사진'],
     vehicleCols: ['차량명', '대표색', '동승보호자 이름', '동승보호자 연락처', '등원 유치원 도착', '하원 유치원 출발']
   };
 
@@ -389,6 +389,7 @@
     if (h === '구분' || (h.indexOf('등원') >= 0 && h.indexOf('하원') >= 0)) return 'period';
     if (h.indexOf('정류장') >= 0 || h.indexOf('정류소') >= 0) return 'stop';
     if (h.indexOf('시간') >= 0 || h.indexOf('시각') >= 0) return 'time';
+    if (h.indexOf('사진') >= 0 || h.indexOf('이미지') >= 0 || h.indexOf('그림') >= 0 || h.indexOf('photo') >= 0) return 'photo';
     if (h.indexOf('승하차') >= 0 || h.indexOf('위치') >= 0 || h.indexOf('설명') >= 0 || h.indexOf('메모') >= 0) return 'desc';
     if (h.indexOf('순서') >= 0 || h === '번' || h === '번호' || h.indexOf('순번') >= 0) return 'order';
     if (h.indexOf('차량') >= 0 || h.indexOf('버스') >= 0) return 'bus';
@@ -853,7 +854,8 @@
             e.school ? '' : n,
             e.stop || '',
             e.time || '',
-            e.school ? '' : (info.desc || '')
+            e.school ? '' : (info.desc || ''),
+            ''   /* 사진 칸: 내려받을 때는 비워 두고, 그림을 넣어 올리면 함께 저장됩니다 */
           ]);
         });
       });
@@ -890,7 +892,11 @@
       ['4. 시간은 08:31 처럼 적어 주세요. 비워 두어도 됩니다. (8시31분, 831 도 알아서 바꿉니다)'],
       ['5. 순서는 정류장이 도는 차례입니다. 비어 있으면 위에서부터 차례로 봅니다.'],
       ['6. “승하차위치”는 학부모 화면에 나오는 상세 위치입니다. 줄마다 같은 값이면 공통 위치가 되고, 등원·하원(또는 차량)마다 다르게 적으면 공통을 덮어쓰지 않고 등원/하원(차량)별로 따로 저장됩니다. 비우면 기존 설명이 그대로 남습니다.'],
-      ['7. 정류장 사진은 엑셀에 담기지 않습니다. 정류장 이름이 같으면 사진과 범위별 설정이 그대로 유지되고, 이름을 바꾸면 새 이름으로 함께 옮겨집니다.'],
+      ['7. “사진” 칸(맨 오른쪽)에 그림을 넣으면 노선·위치와 함께 올라갑니다. 그림은 그 줄의 사진 칸 안에 들어오게 넣어 주세요.'],
+      ['   - 칸이 비어 있으면 기존 사진을 그대로 둡니다.'],
+      ['   - 같은 정류장 이름의 여러 줄에 모두 같은 사진이면 공통 사진이 되고, 줄마다 다르거나 일부 줄에만 있으면 사진이 있는 그 줄(차량·등원/하원) 전용으로 저장됩니다. (공통 사진은 덮어쓰지 않음)'],
+      ['   - 엑셀의 [그림 넣기]로 셀 위에 띄운 그림과 최신 엑셀의 [셀에 배치] 그림 모두 읽습니다. (PNG·JPG·GIF·WebP)'],
+      ['   - 정류장 사진은 자동으로 가로 640px·JPEG로 줄여 저장됩니다.'],
       ['8. 파일에 없는 차량이나 등원/하원 줄은 기존 노선을 그대로 둡니다. (지우려면 관리자 화면에서 직접 지워 주세요)'],
       ['9. “유치원 도착” 줄은 지우지 마세요. 없으면 기존 시각으로 채웁니다.'],
       ['10. 같은 정류장 이름을 쓰면 등원·하원이 사진과 위치 설명을 함께 씁니다. 등원·하원이 다르면 줄마다 다르게 적어 주세요.'],
@@ -1048,6 +1054,608 @@
     });
   }
 
+  /* ======================================================================
+     노선 엑셀(.xlsx) 안에 들어 있는 사진 찾기
+     ----------------------------------------------------------------------
+     *.xlsx 는 ZIP 파일입니다. 브라우저에서 JSZip 으로 푼 조각을 parts = { 경로: 내용 }
+     로 넘기면( XML·관계 파일은 문자열, 미디어 파일은 빈 문자열이라도 키가 있어야 함 )
+     아래 두 방식의 그림 위치(행·열)와 미디어 경로(xl/media/…)를 찾아 줍니다.
+
+       1) 셀 위에 띄운 그림 : sheetN.xml.rels → xl/drawings/drawingN.xml
+          (xdr:twoCellAnchor / xdr:oneCellAnchor 의 from·to, a:blip r:embed)
+       2) 최신 Excel [셀에 배치] : sheet.xml 의 <c vm="N"> → xl/metadata.xml
+          → xl/richData/rdrichvalue.xml → richValueRel.xml → xl/media/*
+          (xl/cellimages.xml 이 있으면 미디어 순서를 찾는 보조 자료로도 씁니다)
+     ====================================================================== */
+
+  function xmlDecode(s) {
+    return str(s).replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/g, function (all, e) {
+      if (e === 'amp') return '&';
+      if (e === 'lt') return '<';
+      if (e === 'gt') return '>';
+      if (e === 'quot') return '"';
+      if (e === 'apos') return "'";
+      if (e.charAt(0) === '#') {
+        var n = e.charAt(1).toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return isFinite(n) ? String.fromCharCode(n) : all;
+      }
+      return all;
+    });
+  }
+
+  /* <태그 속성="값" …> 한 줄에서 속성 이름 → 값 */
+  function tagAttrs(tag) {
+    var out = {}, re = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g, m;
+    while ((m = re.exec(tag))) out[m[1]] = xmlDecode(m[2] !== undefined ? m[2] : m[3]);
+    return out;
+  }
+
+  function normZipPath(p) {
+    p = str(p).replace(/\\/g, '/').replace(/^\/+/, '');
+    var segs = p.split('/'), out = [], i;
+    for (i = 0; i < segs.length; i++) {
+      var s = segs[i];
+      if (!s || s === '.') continue;
+      if (s === '..') { if (out.length) out.pop(); continue; }
+      out.push(s);
+    }
+    return out.join('/');
+  }
+
+  function resolveZipPath(baseDir, target) {
+    target = str(target);
+    if (target.charAt(0) === '/') return normZipPath(target);
+    var base = normZipPath(baseDir);
+    return normZipPath((base ? base + '/' : '') + target);
+  }
+
+  function dirOf(path) {
+    var p = normZipPath(path), i = p.lastIndexOf('/');
+    return i < 0 ? '' : p.slice(0, i);
+  }
+
+  /* xl/worksheets/sheet1.xml → xl/worksheets/_rels/sheet1.xml.rels */
+  function relsPathFor(partPath) {
+    var p = normZipPath(partPath), i = p.lastIndexOf('/');
+    if (i < 0) return '_rels/' + p + '.rels';
+    return p.slice(0, i) + '/_rels/' + p.slice(i + 1) + '.rels';
+  }
+
+  function zipIndex(parts) {
+    var idx = {}, k;
+    for (k in parts) if (Object.prototype.hasOwnProperty.call(parts, k)) idx[String(k).toLowerCase()] = k;
+    return idx;
+  }
+  function actualZipPath(idx, path) {
+    var p = normZipPath(path);
+    return idx[p.toLowerCase()] !== undefined ? idx[p.toLowerCase()] : '';
+  }
+  function zipPartText(parts, idx, path) {
+    var actual = actualZipPath(idx, path);
+    if (!actual) return '';
+    return typeof parts[actual] === 'string' ? parts[actual] : '';
+  }
+  function hasZipPart(parts, idx, path) {
+    return !!actualZipPath(idx, path);
+  }
+
+  /* 관계 파일(.rels) → { list: [{id,type,target,external}], byId } */
+  function parseRelsXml(xml) {
+    var out = { list: [], byId: {} };
+    var re = /<(?:[\w.-]+:)?Relationship\b[^>]*>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var a = tagAttrs(m[0]);
+      if (!a.Id) continue;
+      var rel = { id: a.Id, type: a.Type || '', target: a.Target || '', external: String(a.TargetMode || '').toLowerCase() === 'external' };
+      out.list.push(rel);
+      out.byId[rel.id] = rel;
+    }
+    return out;
+  }
+
+  /* workbook.xml 의 <sheet name="노선표" r:id="rId1"> 목록 */
+  function parseWorkbookSheets(xml) {
+    var out = [], re = /<(?:[\w.-]+:)?sheet\b[^>]*>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var a = tagAttrs(m[0]);
+      if (a.name && (a['r:id'] || a.id)) out.push({ name: a.name, rid: a['r:id'] || a.id });
+    }
+    return out;
+  }
+
+  function relTargetBySuffix(rels, suffix) {
+    var i, r;
+    for (i = 0; i < rels.list.length; i++) {
+      r = rels.list[i];
+      if (r.external || !r.target) continue;
+      if (r.type && r.type.toLowerCase().indexOf(String(suffix).toLowerCase()) >= 0) return r.target;
+    }
+    return '';
+  }
+
+  function intTag(block, name) {
+    var re = new RegExp('<(?:[\\w.-]+:)?' + name + '\\b[^>]*>([^<]*)<'), m = re.exec(block);
+    if (!m) return 0;
+    var n = parseInt(String(m[1]).replace(/[^0-9-]/g, ''), 10);
+    return isFinite(n) ? n : 0;
+  }
+
+  /* drawing XML 의 twoCellAnchor / oneCellAnchor → 그림 목록 */
+  function parseDrawingAnchors(xml, relsMap) {
+    var out = [];
+    var re = /<(?:[\w.-]+:)?(twoCellAnchor|oneCellAnchor)\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?\1>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var type = m[1], block = m[2];
+      var fm = /<(?:[\w.-]+:)?from\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?from>/.exec(block);
+      if (!fm) continue;
+      var from = fm[1];
+      var tm = /<(?:[\w.-]+:)?to\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?to>/.exec(block);
+      var to = tm ? tm[1] : null;
+      var extTag = /<(?:[\w.-]+:)?ext\b[^>]*>/.exec(block);
+      var ext = extTag ? tagAttrs(extTag[0]) : {};
+      var rid = '', blipRe = /<(?:[\w.-]+:)?blip\b[^>]*>/g, bm;
+      while ((bm = blipRe.exec(block))) {
+        var ba = tagAttrs(bm[0]);
+        var cand = ba['r:embed'] || '';
+        if (cand && relsMap[cand]) { rid = cand; break; }
+        if (!rid && cand) rid = cand;
+      }
+      if (!rid) continue;
+      var media = relsMap[rid] || '';
+      out.push({
+        kind: 'drawing', anchorType: type,
+        row: intTag(from, 'row'), col: intTag(from, 'col'),
+        rowOff: intTag(from, 'rowOff'), colOff: intTag(from, 'colOff'),
+        toRow: to ? intTag(to, 'row') : null, toCol: to ? intTag(to, 'col') : null,
+        toRowOff: to ? intTag(to, 'rowOff') : 0, toColOff: to ? intTag(to, 'colOff') : 0,
+        extCx: parseInt(ext.cx, 10) || 0, extCy: parseInt(ext.cy, 10) || 0,
+        rid: rid, mediaPath: media
+      });
+    }
+    return out;
+  }
+
+  /* <row r="4" ht="90"> 에서 행 높이(px) — 1pt = 96/72 px, 기본 20px */
+  function parseRowHeightsPx(sheetXml) {
+    var out = {}, re = /<(?:[\w.-]+:)?row\b[^>]*>/g, m;
+    while ((m = re.exec(str(sheetXml)))) {
+      var a = tagAttrs(m[0]);
+      if (!a.r || !a.ht) continue;
+      var pt = parseFloat(a.ht);
+      if (isFinite(pt) && pt > 0) out[parseInt(a.r, 10) - 1] = Math.round(pt * 96 / 72);
+    }
+    return out;
+  }
+
+  /* 그림이 가장 많이 속한 행.
+     twoCellAnchor / oneCellAnchor 의 세로 중심이 어느 행에 있는지로 고릅니다.
+     (칸 높이가 넉넉한 양식에서는 그림이 칸 안에 있으면 그 줄 그대로 나옵니다) */
+  function anchorRowOf(img, heights) {
+    if (!img) return -1;
+    if (img.kind === 'cell') return img.row | 0;
+    var fromRow = img.row | 0;
+    var hOf = function (r) { return (heights && heights[r] > 0) ? heights[r] : 20; };
+    var top = (img.rowOff || 0) / 9525, i;
+    for (i = 0; i < fromRow; i++) top += hOf(i);
+    var bottom;
+    if (img.toRow !== null && img.toRow !== undefined) {
+      bottom = (img.toRowOff || 0) / 9525;
+      for (i = 0; i < img.toRow; i++) bottom += hOf(i);
+    } else if (img.extCy > 0) {
+      bottom = top + img.extCy / 9525;
+    } else {
+      bottom = top + hOf(fromRow);
+    }
+    if (!(bottom > top)) bottom = top + Math.min(hOf(fromRow), 20);
+    var center = (top + bottom) / 2, acc = 0;
+    var last = Math.max(fromRow, (img.toRow === null || img.toRow === undefined) ? fromRow : img.toRow);
+    for (i = 0; i <= last + 200; i++) {
+      var hh = hOf(i);
+      if (center < acc + hh) return i;
+      acc += hh;
+    }
+    return fromRow;
+  }
+
+  /* ---- [셀에 배치] rich value 사슬 ---- */
+  function parseMetadataRcList(xml) {
+    var types = [], re = /<(?:[\w.-]+:)?metadataType\b[^>]*>/g, m;
+    while ((m = re.exec(xml))) types.push(String(tagAttrs(m[0]).name || ''));
+    var rvType = 0, i;
+    for (i = 0; i < types.length; i++) if (types[i] === 'XLRICHVALUE') { rvType = i + 1; break; }
+
+    function innerBlocks(openRe, closeName) {
+      var out = [], om;
+      while ((om = openRe.exec(xml))) {
+        var start = openRe.lastIndex;
+        var closeRe = new RegExp('<\\/(?:[\\w.-]+:)?' + closeName + '>', 'g');
+        closeRe.lastIndex = start;
+        var cm = closeRe.exec(xml);
+        if (!cm) break;
+        out.push({ attrs: tagAttrs(om[0]), inner: xml.slice(start, cm.index) });
+        openRe.lastIndex = closeRe.lastIndex;
+      }
+      return out;
+    }
+
+    /* futureMetadata name="XLRICHVALUE" → bk 순서대로 rvb i */
+    var future = [], fblocks = innerBlocks(/<(?:[\w.-]+:)?futureMetadata\b[^>]*>/g, 'futureMetadata');
+    fblocks.forEach(function (fb) {
+      if (String(fb.attrs.name || '').toUpperCase() !== 'XLRICHVALUE') return;
+      var bkRe = /<(?:[\w.-]+:)?bk\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?bk>/g, bm;
+      while ((bm = bkRe.exec(fb.inner))) {
+        var rm = /<(?:[\w.-]+:)?rvb\b[^>]*>/.exec(bm[1]);
+        if (!rm) continue;
+        var ai = parseInt(tagAttrs(rm[0]).i, 10);
+        if (isFinite(ai)) future.push(ai);
+      }
+    });
+
+    /* valueMetadata → bk 순서(1-based vm)대로 rc(t,v) */
+    var vcs = [], vblocks = innerBlocks(/<(?:[\w.-]+:)?valueMetadata\b[^>]*>/g, 'valueMetadata');
+    vblocks.forEach(function (vb) {
+      var bkRe = /<(?:[\w.-]+:)?bk\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?bk>/g, bm;
+      while ((bm = bkRe.exec(vb.inner))) {
+        var rc = /<(?:[\w.-]+:)?rc\b[^>]*>/.exec(bm[1]);
+        if (!rc) { vcs.push(null); continue; }
+        var a = tagAttrs(rc[0]);
+        vcs.push({ t: parseInt(a.t, 10), v: parseInt(a.v, 10) });
+      }
+    });
+
+    var one = {}, zero = {};
+    for (i = 0; i < vcs.length; i++) {
+      var rc2 = vcs[i];
+      if (!rc2 || !isFinite(rc2.v)) continue;
+      if (rvType && rc2.t !== rvType) continue;
+      if (future[rc2.v] === undefined) continue;
+      one[String(i + 1)] = future[rc2.v];
+      zero[String(i)] = future[rc2.v];
+    }
+    return { one: one, zero: zero };
+  }
+
+  function parseRichValueStructures(xml) {
+    var out = [], re = /<(?:[\w.-]+:)?s\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?s>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var keys = [], kre = /<(?:[\w.-]+:)?k\b[^>]*>/g, km;
+      while ((km = kre.exec(m[1]))) keys.push(String(tagAttrs(km[0]).n || ''));
+      var pos = -1, i;
+      for (i = 0; i < keys.length; i++) if (keys[i] === '_rvRel:LocalImageIdentifier') { pos = i; break; }
+      out.push(pos);
+    }
+    return out;
+  }
+
+  function parseRichValues(xml) {
+    var out = [], re = /<(?:[\w.-]+:)?rv\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?rv>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var open = m[0].slice(0, m[0].indexOf('>') + 1), sa = tagAttrs(open);
+      var s = parseInt(sa.s, 10);
+      if (!isFinite(s)) s = 0;
+      var vals = [], vre = /<(?:[\w.-]+:)?v\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?v>/g, vm;
+      while ((vm = vre.exec(m[1]))) vals.push(xmlDecode(vm[1].replace(/<[^>]*>/g, '')).trim());
+      out.push({ s: s, values: vals });
+    }
+    return out;
+  }
+
+  function parseRelIdList(xml) {
+    var ids = [], re = /<(?:[\w.-]+:)?rel\b[^>]*>/g, m;
+    while ((m = re.exec(str(xml)))) {
+      var a = tagAttrs(m[0]);
+      if (a['r:id']) ids.push(a['r:id']);
+    }
+    return ids;
+  }
+
+  /* xl/cellimages.xml 의 그림들(문서 순서 → 미디어 경로) */
+  function cellImagesMedia(parts, idx, wbRels) {
+    var p = actualZipPath(idx, 'xl/cellimages.xml');
+    if (!p) {
+      var t = relTargetBySuffix(wbRels, 'cellimages.xml');
+      if (t) p = actualZipPath(idx, resolveZipPath('xl', t));
+    }
+    if (!p) return [];
+    var xml = zipPartText(parts, idx, p);
+    var rels = parseRelsXml(zipPartText(parts, idx, relsPathFor(p)));
+    var map = {}, i;
+    for (i = 0; i < rels.list.length; i++) {
+      var r = rels.list[i];
+      if (r.target && !r.external) map[r.id] = actualZipPath(idx, resolveZipPath(dirOf(p), r.target));
+    }
+    var out = [], re = /<(?:[\w.-]+:)?blip\b[^>]*>/g, m;
+    while ((m = re.exec(xml))) {
+      var a = tagAttrs(m[0]);
+      var rid = a['r:embed'] || a['r:link'] || '';
+      if (rid && map[rid]) out.push(map[rid]);
+    }
+    return out;
+  }
+
+  /* vm → 미디어 경로 (Place in Cell) */
+  function richValueImageMap(parts, idx, wbRels) {
+    var map = { one: {}, zero: {} };
+    function partPath(suffix, fallback) {
+      var t = relTargetBySuffix(wbRels, suffix);
+      var p = t ? actualZipPath(idx, resolveZipPath('xl', t)) : '';
+      if (!p) p = actualZipPath(idx, fallback);
+      return p;
+    }
+    var metaPath = partPath('/sheetMetadata', 'xl/metadata.xml');
+    var rvPath = partPath('/rdRichValue', 'xl/richData/rdrichvalue.xml');
+    var stPath = partPath('/rdRichValueStructure', 'xl/richData/rdrichvaluestructure.xml');
+    var relPath = partPath('/richValueRel', 'xl/richData/richValueRel.xml');
+    var metaXml = metaPath ? zipPartText(parts, idx, metaPath) : '';
+    if (!metaXml) return map;
+    var vmMap = parseMetadataRcList(metaXml);
+    if (!Object.keys(vmMap.one).length) return map;
+
+    var rvXml = rvPath ? zipPartText(parts, idx, rvPath) : '';
+    if (!rvXml) return map;
+    var rvList = parseRichValues(rvXml);
+    var structures = stPath ? parseRichValueStructures(zipPartText(parts, idx, stPath)) : [];
+
+    /* richValueRel.xml (순서 있는 rel 목록) → 미디어 경로 */
+    var relMedia = [];
+    var relXml = relPath ? zipPartText(parts, idx, relPath) : '';
+    if (relXml) {
+      var ids = parseRelIdList(relXml);
+      var relRels = parseRelsXml(zipPartText(parts, idx, relsPathFor(relPath)));
+      var dir = dirOf(relPath);
+      for (var i = 0; i < ids.length; i++) {
+        var rr = relRels.byId[ids[i]];
+        relMedia.push(rr && rr.target ? actualZipPath(idx, resolveZipPath(dir, rr.target)) : '');
+      }
+    }
+    var cellImgs = null;
+    function mediaAt(slot) {
+      if (slot < 0) return '';
+      if (relMedia[slot]) return relMedia[slot];
+      if (cellImgs === null) cellImgs = cellImagesMedia(parts, idx, wbRels);
+      return cellImgs[slot] || '';
+    }
+
+    function resolve(vmKey, rvIndex) {
+      var rv = rvList[rvIndex];
+      if (!rv) return '';
+      var pos = structures[rv.s];
+      if (pos === undefined || pos < 0) pos = 0;
+      var slot = parseInt(rv.values[pos], 10);
+      if (!isFinite(slot)) return '';
+      return mediaAt(slot);
+    }
+
+    var k;
+    for (k in vmMap.one) {
+      if (!Object.prototype.hasOwnProperty.call(vmMap.one, k)) continue;
+      var m1 = resolve(k, vmMap.one[k]);
+      if (m1) map.one[k] = m1;
+    }
+    for (k in vmMap.zero) {
+      if (!Object.prototype.hasOwnProperty.call(vmMap.zero, k)) continue;
+      if (map.one[k]) continue;                 /* 1-based(vm=1,2…)을 먼저 믿음 */
+      var m0 = resolve(k, vmMap.zero[k]);
+      if (m0) map.zero[k] = m0;
+    }
+    return map;
+  }
+
+  function colLettersToIndex(letters) {
+    var s = String(letters || '').toUpperCase(), n = 0, i;
+    for (i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64);
+    return n - 1;
+  }
+
+  /* sheet XML 의 <c r="G4" vm="1"> → 셀에 배치한 그림 */
+  function parseSheetVmCells(sheetXml, vmMap) {
+    var out = [], re = /<(?:[\w.-]+:)?c\b[^>]*>/g, m;
+    while ((m = re.exec(str(sheetXml)))) {
+      var a = tagAttrs(m[0]);
+      if (!a.vm || !a.r) continue;
+      var mm = /^([A-Za-z]+)(\d+)$/.exec(a.r);
+      if (!mm) continue;
+      var media = vmMap.one[a.vm] || vmMap.zero[a.vm] || '';
+      if (!media) continue;
+      out.push({ kind: 'cell', row: parseInt(mm[2], 10) - 1, col: colLettersToIndex(mm[1]), ref: a.r, vm: a.vm, mediaPath: media });
+    }
+    return out;
+  }
+
+  /* 노선표 시트 하나에 연결된 그림(띄운 그림 + 셀에 배치) → { sheetPath, drawing:[], cells:[] } */
+  function xlsxSheetPhotoTargets(parts, sheetName, opts) {
+    opts = opts || {};
+    parts = parts || {};
+    var idx = zipIndex(parts);
+    var out = { sheetPath: '', drawing: [], cells: [] };
+    var wbPath = actualZipPath(idx, 'xl/workbook.xml') || 'xl/workbook.xml';
+    var wbXml = zipPartText(parts, idx, wbPath);
+    var wbRels = parseRelsXml(zipPartText(parts, idx, relsPathFor(wbPath)));
+    var sheets = wbXml ? parseWorkbookSheets(wbXml) : [];
+    var chosen = null, i;
+    if (sheetName) {
+      for (i = 0; i < sheets.length; i++) if (sheets[i].name === sheetName) { chosen = sheets[i]; break; }
+      if (!chosen) for (i = 0; i < sheets.length; i++) if (norm(sheets[i].name) === norm(sheetName)) { chosen = sheets[i]; break; }
+    }
+    if (!chosen && opts.sheetIndex != null && sheets[opts.sheetIndex]) chosen = sheets[opts.sheetIndex];
+    if (!chosen && sheets.length) chosen = sheets[0];
+    if (!chosen) return out;
+    var srel = wbRels.byId[chosen.rid];
+    var sheetPath = srel && srel.target ? actualZipPath(idx, resolveZipPath('xl', srel.target)) : '';
+    out.sheetPath = sheetPath;
+    if (!sheetPath) return out;
+    var sheetXml = zipPartText(parts, idx, sheetPath);
+
+    /* 1) 셀 위에 띄운 그림 */
+    var sheetRels = parseRelsXml(zipPartText(parts, idx, relsPathFor(sheetPath)));
+    var drawingPaths = [], seenD = {};
+    sheetRels.list.forEach(function (r) {
+      if (r.external || !r.target) return;
+      if (!r.type || r.type.toLowerCase().indexOf('drawing') < 0) return;
+      var p = actualZipPath(idx, resolveZipPath(dirOf(sheetPath), r.target));
+      if (p && !seenD[p]) { seenD[p] = 1; drawingPaths.push(p); }
+    });
+    drawingPaths.forEach(function (dpath) {
+      var dxml = zipPartText(parts, idx, dpath);
+      if (!dxml) return;
+      var drels = parseRelsXml(zipPartText(parts, idx, relsPathFor(dpath)));
+      var rmap = {};
+      drels.list.forEach(function (r) {
+        if (r.external || !r.target || !r.id) return;
+        if (r.type && r.type.toLowerCase().indexOf('image') < 0 &&
+            !/\.(png|jpe?g|gif|webp|bmp|tiff?|emf|wmf|svg)$/i.test(r.target)) return;
+        rmap[r.id] = actualZipPath(idx, resolveZipPath(dirOf(dpath), r.target));
+      });
+      var anchors = parseDrawingAnchors(dxml, rmap);
+      anchors.forEach(function (a) {
+        if (!a.mediaPath) return;
+        a.drawingPath = dpath;
+        out.drawing.push(a);
+      });
+    });
+
+    /* 2) [셀에 배치] 그림 */
+    var vmMap = richValueImageMap(parts, idx, wbRels);
+    if (Object.keys(vmMap.one).length || Object.keys(vmMap.zero).length) {
+      out.cells = parseSheetVmCells(sheetXml, vmMap);
+    }
+    return out;
+  }
+
+  /* 이미지 바이트 서명 (같은 사진인지 비교용) */
+  function bytesSig(bytes) {
+    bytes = bytes || [];
+    var h = 2166136261, i;
+    for (i = 0; i < bytes.length; i++) {
+      h ^= (bytes[i] & 255);
+      h = (h * 16777619) >>> 0;
+    }
+    return bytes.length + ':' + h.toString(16);
+  }
+
+  /* ======================================================================
+     노선표 줄과 그림을 맞춰 저장 계획 만들기
+     ----------------------------------------------------------------------
+     images : [{ row(0부터 시작하는 시트 행 번호), col, dataUrl, sig? }]
+     반환 : {
+       recognized, unmatched,
+       common:   [{ stop, photo, unify }],              // stops[stop].photo 공통
+       variants: [{ stop, items: [{ key, busId, period, photo, row }] }], // 줄 전용
+       items, counts: { common, scoped, scopedItems }, warnings
+     }
+       - 단독 정류장(그 정류장을 쓰는 줄이 하나) → 공통
+       - 여러 줄 모두 사진이 있고 모두 같은 사진 → 공통 (기존 범위별 사진은 걷어냄)
+       - 줄마다 사진이 다르거나 일부 줄에만 사진이 있음 → 사진이 있는 줄만 범위별
+         (차량·등/하원 key = 'busId.am' / 'busId.pm')로 저장, 공통은 건드리지 않음
+       - 사진이 없는 칸은 아무것도 하지 않음(기존 사진 유지)
+     ====================================================================== */
+  function buildRoutePhotoPlan(routeRows, res, images, opts) {
+    opts = opts || {};
+    var out = {
+      recognized: 0, unmatched: 0, common: [], variants: [], items: [],
+      counts: { common: 0, scoped: 0, scopedItems: 0 }, warnings: []
+    };
+    if (!routeRows || !res || !res.routes) return out;
+    var head = findRouteHeader(routeRows);
+    if (!head) return out;
+    var idx = head.map, start = head.row + 1, r;
+    var rowMap = {};
+    function pick(row, key) {
+      var c = idx[key];
+      if (c === undefined || c === null || c >= row.length) return '';
+      return row[c];
+    }
+    for (r = start; r < routeRows.length; r++) {
+      var row = routeRows[r] || [];
+      var periodRaw = str(pick(row, 'period')).replace(/\u00a0/g, ' ').trim();
+      var busRaw = str(pick(row, 'bus')).replace(/\u00a0/g, ' ').trim();
+      var stopRaw = str(pick(row, 'stop')).replace(/\u00a0/g, ' ').trim();
+      if (!periodRaw && !busRaw && !stopRaw) continue;
+      if (routeHeaderField(periodRaw) === 'period' && routeHeaderField(busRaw) === 'bus') continue;
+      var periodKey = (periodRaw.indexOf('등원') === 0 || periodRaw.indexOf('오전') === 0) ? 'am'
+        : (periodRaw.indexOf('하원') === 0 || periodRaw.indexOf('오후') === 0) ? 'pm' : '';
+      if (!periodKey || !busRaw || !stopRaw) continue;
+      var busId = opts.resolveBus ? opts.resolveBus(busRaw) : '';
+      if (!busId) continue;
+      if (isSchoolStop(stopRaw)) continue;       /* 유치원 도착 줄에는 사진을 넣지 않음 */
+      rowMap[r] = { row: r, stop: stopRaw, busId: busId, period: periodKey, key: busId + '.' + periodKey };
+    }
+
+    /* 이 파일을 적용하면 노선에서 그 정류장이 쓰이는 줄들 (버스·등하원) */
+    var useByStop = {};
+    var srcRoutes = opts.allRoutes || res.routes;
+    Object.keys(srcRoutes || {}).forEach(function (bid) {
+      ['am', 'pm'].forEach(function (pk) {
+        var list = (srcRoutes[bid] || {})[pk] || [];
+        list.forEach(function (e) {
+          if (!e || e.school || !e.stop) return;
+          var nk = norm(e.stop);
+          if (!useByStop[nk]) useByStop[nk] = { name: e.stop, keys: [] };
+          var uk = bid + '.' + pk;
+          if (useByStop[nk].keys.indexOf(uk) < 0) useByStop[nk].keys.push(uk);
+        });
+      });
+    });
+
+    var photosByStop = {};
+    var seenRow = {};
+    (images || []).forEach(function (img) {
+      if (!img || !img.dataUrl) return;
+      var info = rowMap[img.row];
+      if (!info) { out.unmatched++; return; }
+      var nk = norm(info.stop);
+      if (!photosByStop[nk]) photosByStop[nk] = { name: info.stop, byKey: {}, order: [] };
+      var g = photosByStop[nk];
+      if (seenRow[img.row] || g.byKey[info.key]) {
+        out.warnings.push('한 줄에 사진이 여러 장이면 첫 장만 씁니다: ' + info.stop + ' (' +
+          (info.period === 'am' ? '등원' : '하원') + ')');
+        return;
+      }
+      seenRow[img.row] = 1;
+      g.byKey[info.key] = {
+        key: info.key, busId: info.busId, period: info.period, stop: info.stop,
+        photo: img.dataUrl, sig: img.sig || img.dataUrl, row: img.row
+      };
+      g.order.push(info.key);
+      out.recognized++;
+    });
+
+    Object.keys(photosByStop).forEach(function (nk) {
+      var g = photosByStop[nk];
+      var use = useByStop[nk] || { name: g.name, keys: g.order.slice() };
+      var usageKeys = use.keys.slice();
+      if (!usageKeys.length) usageKeys = g.order.slice();
+      g.order.forEach(function (pk) { if (usageKeys.indexOf(pk) < 0) usageKeys.push(pk); });
+      var withPhoto = usageKeys.filter(function (pk) { return !!g.byKey[pk]; });
+      var sigs = {}, distinct = 0;
+      withPhoto.forEach(function (pk) {
+        var s = g.byKey[pk].sig;
+        if (!sigs[s]) { sigs[s] = 1; distinct++; }
+      });
+      var stopName = use.name || g.name;
+      var single = usageKeys.length <= 1;
+      var allSame = !single && withPhoto.length === usageKeys.length && distinct === 1;
+      if (single || allSame) {
+        var firstKey = withPhoto.length ? withPhoto[0] : g.order[0];
+        var first = g.byKey[firstKey];
+        out.common.push({ stop: stopName, photo: first.photo, unify: allSame, photoRow: first.row });
+        out.items.push({ mode: 'common', stop: stopName, key: '', photo: first.photo, row: first.row, unify: allSame });
+        out.counts.common++;
+      } else {
+        var items = [];
+        g.order.forEach(function (pk) {
+          var it = g.byKey[pk];
+          items.push({ key: pk, busId: it.busId, period: it.period, photo: it.photo, row: it.row });
+          out.items.push({ mode: 'variant', stop: stopName, key: pk, busId: it.busId, period: it.period, photo: it.photo, row: it.row });
+        });
+        out.variants.push({ stop: stopName, items: items });
+        out.counts.scoped++;
+        out.counts.scopedItems += items.length;
+      }
+    });
+    return out;
+  }
+
   var api = {
     norm: norm,
     digits: digits,
@@ -1081,7 +1689,18 @@
     photoNameKey: photoNameKey,
     photoBase: photoBase,
     photoScopeSplit: photoScopeSplit,
-    matchPhotoNames: matchPhotoNames
+    matchPhotoNames: matchPhotoNames,
+
+    /* 노선 엑셀 안의 사진 읽기 */
+    xmlDecode: xmlDecode,
+    tagAttrs: tagAttrs,
+    parseRelsXml: parseRelsXml,
+    parseDrawingAnchors: parseDrawingAnchors,
+    parseRowHeightsPx: parseRowHeightsPx,
+    anchorRowOf: anchorRowOf,
+    xlsxSheetPhotoTargets: xlsxSheetPhotoTargets,
+    bytesSig: bytesSig,
+    buildRoutePhotoPlan: buildRoutePhotoPlan
   };
 
   root.BUS_PARSE = api;

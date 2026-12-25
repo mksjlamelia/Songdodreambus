@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#1B3E6F">
 <meta name="format-detection" content="telephone=no">
 <title>통학차량 탑승안내 시스템 | 인천송도꿈유아학교</title>
-<link rel="stylesheet" href="css/style.css?v=20261225c">
+<link rel="stylesheet" href="css/style.css?v=20261225d">
 </head>
 <body>
 
@@ -194,8 +194,9 @@
 
         <div class="tool-box">
           <h3>노선 엑셀(.xlsx)</h3>
-          <p class="hint">노선·시간·승하차 위치를 엑셀로 한꺼번에 정리할 수 있어요.<br>
+          <p class="hint">노선·시간·승하차 위치·정류장 사진을 엑셀로 한꺼번에 정리할 수 있어요.<br>
             현재 노선을 내려받아 고친 뒤 그대로 올리면 됩니다. 정류장 사진은 이름이 같으면 그대로 유지돼요.<br>
+            <b>사진 칸에 그림을 넣으면 함께 올라갑니다.</b> (빈 칸이면 기존 사진 유지 · 줄마다 다르게 넣으면 그 줄에만 적용)<br>
             승하차 위치를 등원·하원(또는 차량)마다 다르게 적으면 공통을 덮어쓰지 않고 따로 저장돼요.</p>
           <div class="btn-row">
             <button id="route-xlsx-download" class="btn btn-sm btn-primary" type="button">현재 노선 엑셀 내려받기</button>
@@ -272,9 +273,10 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261225c"></script>
-<script src="js/data.js?v=20261216a"></script>
-<script src="js/parse.js?v=20261225c"></script>
-<script src="js/app.js?v=20261225c"></script>
+<script src="js/config.js?v=20261225d"></script>
+<script src="js/data.js?v=20261225d"></script>
+<script src="js/jszip.min.js?v=20261225d"></script>
+<script src="js/parse.js?v=20261225d"></script>
+<script src="js/app.js?v=20261225d"></script>
 </body>
 </html>
