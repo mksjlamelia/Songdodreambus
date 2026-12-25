@@ -1,5 +1,5 @@
 /* =========================================================================
-   인천송도꿈유아학교 · 통학차량 노선 조회
+   인천송도꿈유아학교 · 통학차량 탑승안내 시스템
    모바일 우선(360~430px) / PC에서는 가운데 480px 카드형
    ========================================================================= */
 
@@ -495,6 +495,54 @@ select.input {
   .scope-tag { background: #2C3644; color: #C8D2DF; border-color: #3C4959; }
   .scope-tag.is-common { background: #26303C; color: #9FB0C4; }
   .scope-tag.is-own { background: #4A3A16; color: #F4D58F; border-color: #6A5322; }
+}
+.scope-reset {
+  display: inline-flex; align-items: center; min-height: 28px; padding: 2px 8px;
+  border: 0; border-radius: 8px; background: transparent; color: var(--brand-2);
+  font-family: inherit; font-size: 11.5px; font-weight: 700;
+  text-decoration: underline; text-underline-offset: 2px; cursor: pointer;
+}
+.scope-reset:active { transform: translateY(1px); }
+.stop-edit-hint { margin: 0 0 14px; }
+
+/* ---------- 공유 정류장 적용 범위 선택 모달 ---------- */
+.scope-modal {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 120;
+  display: flex; align-items: center; justify-content: center;
+  padding: 18px calc(16px + env(safe-area-inset-right, 0px)) calc(18px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+}
+.scope-backdrop { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 18, 30, 0.55); }
+.scope-dialog {
+  position: relative; width: 100%; max-width: 430px; max-height: 88vh; overflow-y: auto;
+  background: #fff; border-radius: 18px; padding: 20px 16px 14px;
+  box-shadow: var(--shadow-lift);
+}
+.scope-title { margin: 0 0 6px; font-size: 16.5px; font-weight: 800; line-height: 1.45; color: var(--ink); }
+.scope-detail { margin: 0 0 10px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+.scope-photo { width: 100%; max-height: 150px; object-fit: cover; border-radius: 12px; margin: 0 0 12px; }
+.scope-options { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 12px; }
+.scope-opt {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  width: 100%; min-height: 58px; padding: 12px 14px;
+  border: 1.5px solid #CFE0FA; border-radius: 14px; background: #F3F8FF;
+  font-family: inherit; text-align: left; cursor: pointer; color: var(--ink);
+}
+.scope-opt.is-common { background: #fff; border-color: var(--line); }
+.scope-opt:active { transform: translateY(1px); }
+.scope-opt-label { font-size: 16px; font-weight: 800; color: var(--brand); }
+.scope-opt.is-common .scope-opt-label { color: var(--ink); }
+.scope-opt-note { font-size: 12px; font-weight: 600; color: var(--ink-3); line-height: 1.4; }
+.scope-cancel { width: 100%; min-height: 46px; color: var(--ink-2); }
+@media (prefers-color-scheme: dark) {
+  .scope-dialog { background: #1E2733; }
+  .scope-title { color: #E8EEF6; }
+  .scope-detail { color: #A9B7C8; }
+  .scope-opt { background: #243242; border-color: #3B567C; }
+  .scope-opt.is-common { background: #1A232F; border-color: #34404F; }
+  .scope-opt-label { color: #9FC4FF; }
+  .scope-opt.is-common .scope-opt-label { color: #E8EEF6; }
+  .scope-opt-note { color: #A9B7C8; }
+  .scope-reset { color: #8FB8FF; }
 }
 .school-note { font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
 

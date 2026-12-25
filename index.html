@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1B3E6F">
 <meta name="format-detection" content="telephone=no">
-<title>통학차량 노선 조회 | 인천송도꿈유아학교</title>
-<link rel="stylesheet" href="css/style.css?v=20261225a">
+<title>통학차량 탑승안내 시스템 | 인천송도꿈유아학교</title>
+<link rel="stylesheet" href="css/style.css?v=20261225b">
 </head>
 <body>
 
@@ -23,8 +23,8 @@
       <span class="hero-school">인천송도꿈유아학교</span>
       <button id="admin-open" class="hero-gear" type="button" aria-label="관리자 화면">⚙</button>
     </div>
-    <h1 class="hero-title">통학차량 노선 조회</h1>
-    <p class="hero-sub">아이 이름과 생년월일을 입력하면<br>등원·하원 차량과 정류장을 바로 확인할 수 있어요.</p>
+    <h1 class="hero-title">통학차량 탑승안내 시스템</h1>
+    <p class="hero-sub">유아 이름과 생년월일을 입력하면<br>등원·하원 차량과 정류장을 바로 확인할 수 있어요.</p>
   </header>
 
   <!-- 조회 -->
@@ -61,6 +61,18 @@
   <button id="photo-close" class="photo-close" type="button" aria-label="사진 닫기">✕</button>
   <img id="photo-img" class="photo-img" alt="">
   <p id="photo-cap" class="photo-cap"></p>
+</div>
+
+<!-- 공유 정류장 적용 범위 선택 -->
+<div id="scope-modal" class="scope-modal" hidden>
+  <div class="scope-backdrop" data-scope-cancel="1"></div>
+  <div class="scope-dialog" role="dialog" aria-modal="true" aria-labelledby="scope-title">
+    <h3 id="scope-title" class="scope-title"></h3>
+    <p id="scope-detail" class="scope-detail"></p>
+    <img id="scope-photo" class="scope-photo" alt="" hidden>
+    <div id="scope-options" class="scope-options"></div>
+    <button id="scope-cancel" class="btn btn-ghost btn-sm scope-cancel" type="button">취소</button>
+  </div>
 </div>
 
 <!-- 관리자 -->
@@ -201,9 +213,7 @@
           <h3>정류장 사진 여러 장 올리기</h3>
           <p class="hint">사진 파일 이름을 정류장 이름과 같게 바꾼 뒤 여러 장을 한꺼번에 고르면 자동으로 연결돼요.
             (예: <b>센터니얼.jpg</b>, <b>풍림아이원1.png</b>) 가로 640px로 줄여 저장합니다.<br>
-            파일 이름 앞에 범위를 붙이면 그 범위에만 들어가요.<br>
-            · <b>등원_</b>센터니얼.jpg → 등원만 · <b>하원_</b>센터니얼.jpg → 하원만<br>
-            · <b>파랑차_</b>센터니얼.jpg → 파랑차만 · <b>파랑차_등원_</b>센터니얼.jpg → 파랑차 등원만</p>
+            같은 정류장이라도 등원·하원이나 차량마다 사진이 다를 때만 파일 이름 앞에 <b>등원_</b>, <b>초록차_</b>처럼 붙이면 그 부분에만 들어가요.</p>
           <label id="bulk-photo-label" class="btn btn-sm btn-primary file-label">사진 여러 장 선택
             <input id="bulk-photo-file" type="file" accept="image/*" multiple hidden>
           </label>
@@ -211,21 +221,8 @@
           <div id="bulk-photo-preview" hidden></div>
         </div>
 
-        <div class="tool-box" id="stop-edit-box">
-          <h3>정류장 사진·상세위치 편집 범위</h3>
-          <p class="hint">아래 노선 목록의 상세 위치·사진을 어느 범위에 저장할지 먼저 고르세요.<br>
-            같은 정류장 이름이라도 등원·하원 또는 차량마다 타는 곳이 다르면 따로 넣을 수 있어요.</p>
-          <label class="field"><span class="field-label">편집 범위</span>
-            <select id="stop-scope" class="input">
-              <option value="common">공통 — 모든 차량·등원·하원에 같은 값</option>
-              <option value="period">등원·하원 따로 — 방향마다 다르게</option>
-              <option value="bus">이 차량만 — 등원·하원은 함께</option>
-              <option value="busPeriod">이 차량의 등원·하원 따로</option>
-            </select></label>
-          <p id="stop-scope-hint" class="hint"></p>
-        </div>
-
         <div id="bus-chips" class="chips"></div>
+        <p class="hint stop-edit-hint">정류장 줄에서 <b>상세 위치</b>나 <b>사진</b>을 바꾸면 됩니다. <br>다른 차량·등원/하원과 함께 쓰는 정류장은 어디에 적용할지 물어봐요. 따로 바꾼 정류장에는 <b>등원만 따로</b> 같은 표시가 붙고, <b>공통으로 되돌리기</b>로 해제할 수 있어요.</p>
 
         <label class="field"><span class="field-label">동승보호자 이름</span>
           <input id="esc-name" class="input" type="text" placeholder="예) 김하늘"></label>
@@ -275,9 +272,9 @@
   </div>
 </div>
 
-<script src="js/config.js?v=20261225a"></script>
+<script src="js/config.js?v=20261225b"></script>
 <script src="js/data.js?v=20261216a"></script>
-<script src="js/parse.js?v=20261225a"></script>
-<script src="js/app.js?v=20261225a"></script>
+<script src="js/parse.js?v=20261225b"></script>
+<script src="js/app.js?v=20261225b"></script>
 </body>
 </html>

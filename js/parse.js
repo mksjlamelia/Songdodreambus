@@ -461,6 +461,61 @@
     return out;
   }
 
+  /* 이 차량·등원/하원 줄에 실제로 적용되는 가장 좁은 전용 범위 키.
+     (차량+등/하원 → 등/하원 → 차량 순서 중 값이 있는 첫 키, 없으면 '' = 공통) */
+  function governingStopScope(stop, busId, period) {
+    var vars = (stop && stop.variants && typeof stop.variants === 'object') ? stop.variants : null;
+    if (!vars) return '';
+    var keys = stopScopeKeys(busId, period), i, v;
+    for (i = 0; i < keys.length; i++) {
+      v = vars[keys[i]];
+      if (v && (v.desc || v.photo)) return keys[i];
+    }
+    return '';
+  }
+
+  /* 공유 정류장을 수정할 때 물어볼 적용 범위 선택지(키)를 추린다.
+     uses : 이 정류장이 쓰이는 곳 목록 (예: ['green.am', 'green.pm', 'red.am'])
+     반환 : ['', 'am', 'green', 'green.am'] 처럼 실제로 덮는 줄이 다른 것만, 순서대로.
+            '' (모두 똑같이)는 늘 첫 번째. 단독 정류장이면 [''] 하나만 돌아온다.
+            같은 줄들을 덮는 선택지(예: 초록차 하나만 이 정류장을 쓸 때 '등원'과 '초록차·등원')는
+            더 구체적인 쪽 하나만 남긴다. */
+  function scopeChoiceKeys(uses, busId, period) {
+    var rowKey = (busId && period) ? (busId + '.' + period) : '';
+    var all = [], seen = {}, i, u;
+    for (i = 0; i < (uses || []).length; i++) {
+      u = str(uses[i]);
+      if (!u || seen[u]) continue;
+      seen[u] = 1; all.push(u);
+    }
+    all.sort();
+    var commonSig = all.join(',');
+    function sigOf(test) {
+      var a = [], j;
+      for (j = 0; j < all.length; j++) if (test(all[j])) a.push(all[j]);
+      return a.join(',');
+    }
+    var cands = [
+      { key: '', sig: commonSig },
+      { key: period || '', sig: period ? sigOf(function (x) { return x.split('.')[1] === period; }) : '' },
+      { key: busId || '', sig: busId ? sigOf(function (x) { return x.split('.')[0] === busId; }) : '' },
+      { key: rowKey, sig: (rowKey && seen[rowKey]) ? rowKey : '' }
+    ];
+    var lastIdx = {}, j, c;
+    for (i = 1; i < cands.length; i++) {
+      c = cands[i];
+      if (!c.key || !c.sig || c.sig === commonSig) continue;
+      lastIdx[c.sig] = i;
+    }
+    var out = [''];
+    for (i = 1; i < cands.length; i++) {
+      c = cands[i];
+      if (!c.key || !c.sig || c.sig === commonSig) continue;
+      if (lastIdx[c.sig] === i) out.push(c.key);
+    }
+    return out;
+  }
+
   function cloneEntries(list) {
     return (list || []).map(function (e) {
       var o = { stop: e.stop, time: e.time || '' };
@@ -1021,6 +1076,8 @@
     countStops: countStops,
     stopScopeKeys: stopScopeKeys,
     resolveStopInfo: resolveStopInfo,
+    governingStopScope: governingStopScope,
+    scopeChoiceKeys: scopeChoiceKeys,
     photoNameKey: photoNameKey,
     photoBase: photoBase,
     photoScopeSplit: photoScopeSplit,

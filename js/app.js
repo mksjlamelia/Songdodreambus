@@ -1,5 +1,5 @@
 /* =========================================================================
-   인천송도꿈유아학교 · 통학차량 노선 조회
+   인천송도꿈유아학교 · 통학차량 탑승안내 시스템
    - 학부모: 이름 + 생년월일 6자리 -> 등·하원 카드
    - 선생님: 관리자 비밀번호 -> 유아 명단 / 차량·노선 관리
    * 인앱 브라우저 호환을 위해 ES5 문법(문자열 연결, function)만 사용합니다.
@@ -38,7 +38,7 @@
     routePreview: null,
     photoUndo: null,
     photoBusy: false,
-    stopScope: 'common',  /* 정류장 사진·상세위치 편집 범위: common | period | bus | busPeriod */
+    scopePrompt: null,  /* 공유 정류장 적용 범위 선택 모달에서 기다리는 수정 내용 */
     stuFilter: 'all'   /* 유아 명단 필터: all | none(미조회) | done(조회 완료) */
   };
 
@@ -324,12 +324,6 @@
     if (vkey === 'am' || vkey === 'pm') return { busId: '', period: vkey };
     return { busId: vkey || '', period: '' };
   }
-  function variantKeyFor(scope, busId, period) {
-    if (scope === 'period') return period || '';
-    if (scope === 'bus') return busId || '';
-    if (scope === 'busPeriod') return (busId && period) ? (busId + '.' + period) : '';
-    return '';
-  }
   function periodKo(period) { return period === 'am' ? '등원' : (period === 'pm' ? '하원' : ''); }
   function scopeLabelOf(vkey) {
     if (!vkey) return '공통';
@@ -398,17 +392,38 @@
     if (!out.photo && rec.photo) { out.photo = rec.photo; out.photoFrom = 'common'; }
     return out;
   }
-  /* 관리자 화면에서 지금 고른 범위(scope)로 이 정류장에 보이는 값 */
-  function resolveForScope(name, scope, busId, period) {
-    if (scope === 'period') return resolveStop(name, null, period);
-    if (scope === 'bus') return resolveStop(name, busId, null);
-    if (scope === 'busPeriod') return resolveStop(name, busId, period);
-    return resolveStop(name, null, null);
+  /* 이 차량·등원/하원 줄에 지금 적용되는 가장 좁은 전용 범위 키 (없으면 '' = 공통) */
+  function governingKey(name, busId, period) {
+    var rec = state.config.stops[stopKey(name)];
+    return (P && P.governingStopScope) ? P.governingStopScope(rec, busId, period) : '';
   }
-  function scopeVkeyNow(period) {
-    return variantKeyFor(state.stopScope, state.activeBus, period);
+  /* 이 정류장 이름이 쓰이는 곳들: ['green.am', 'green.pm', ...] */
+  function stopUseKeys(name) {
+    var n = stopNorm(name), out = [], seen = {};
+    var routes = state.config.routes || {}, id, pi, list, i, e, k;
+    var periods = ['am', 'pm'];
+    for (id in routes) {
+      if (!hasOwn(routes, id)) continue;
+      for (pi = 0; pi < 2; pi++) {
+        list = routes[id][periods[pi]] || [];
+        for (i = 0; i < list.length; i++) {
+          e = list[i];
+          if (!e || e.school || !e.stop) continue;
+          if (stopNorm(e.stop) !== n) continue;
+          k = id + '.' + periods[pi];
+          if (!seen[k]) { seen[k] = 1; out.push(k); }
+        }
+      }
+    }
+    return out;
   }
-  /* 범위 하나에 사진 넣기/지우기 (vkey 가 '' 면 공통) */
+  /* 공유 정류장이면 적용 범위 선택지 키 목록 (단독이면 [''] 하나) */
+  function scopeKeysFor(name, busId, period) {
+    var uses = stopUseKeys(name);
+    if (P && P.scopeChoiceKeys) return P.scopeChoiceKeys(uses, busId, period);
+    return uses.length <= 1 ? [''] : ['', busId + '.' + period];
+  }
+  /* 범위 하나에 사진·상세위치 넣기/지우기 (vkey 가 '' 면 공통) */
   function setStopPhoto(name, vkey, url) {
     var rec = stopInfo(name);
     if (vkey) setVariantField(rec, vkey, 'photo', url || '');
@@ -419,6 +434,25 @@
     if (!vkey) return rec.photo || '';
     var v = ownVariant(rec, vkey);
     return (v && v.photo) || '';
+  }
+  function applyStopDesc(name, vkey, value) {
+    var rec = stopInfo(name);
+    value = value || '';
+    if (!vkey) { rec.desc = value; return; }
+    /* 비우거나 공통과 같게 두면 전용 설정을 지우고 공통 값을 따릅니다 */
+    if (!value || value === (rec.desc || '')) clearVariantField(rec, vkey, 'desc');
+    else setVariantField(rec, vkey, 'desc', value);
+  }
+  function applyStopPhotoScoped(name, vkey, url) {
+    var rec = stopInfo(name);
+    url = url || '';
+    if (!vkey) { rec.photo = url; return; }
+    if (url) setVariantField(rec, vkey, 'photo', url);
+    else clearVariantField(rec, vkey, 'photo');
+  }
+  function writeStopField(name, vkey, field, value) {
+    if (field === 'desc') applyStopDesc(name, vkey, value);
+    else applyStopPhotoScoped(name, vkey, value);
   }
 
   function routeOf(busId, period) {
@@ -439,40 +473,6 @@
   function shownStopName(busId, period, stopName) {
     var e = findStopEntry(routeOf(busId, period), stopName);
     return e ? e.stop : stopName;
-  }
-
-  function schoolEntry(list) {
-    var i;
-    for (i = 0; i < list.length; i++) if (list[i].school) return list[i];
-    return null;
-  }
-
-  /* 차량별 총 운행 소요시간·거리 (1차 예상 노선도 비고)
-     2027학년도 1차 노선도에는 정류장별 시각이 없어 소요시간을 대신 보여 줍니다. */
-  function routeMeta(busId, period) {
-    var m = (DEFAULTS && DEFAULTS.routeMeta) || {};
-    var b = m[busId] || {};
-    var v = b[period] || null;
-    return (v && (v.minutes || v.km)) ? v : null;
-  }
-  function metaText(m) {
-    if (!m) return '';
-    var parts = [];
-    if (m.minutes) parts.push(m.minutes + '분');
-    if (m.km) parts.push(m.km + 'km');
-    return parts.length ? '운행 ' + parts.join(' · ') : '';
-  }
-  /* 어느 한 노선이라도 시각이 적혀 있는지 */
-  function hasAnyTime() {
-    var routes = state.config.routes || {}, id, pk, list, i;
-    for (id in routes) {
-      if (!Object.prototype.hasOwnProperty.call(routes, id)) continue;
-      for (pk = 0; pk < 2; pk++) {
-        list = routes[id][pk ? 'pm' : 'am'] || [];
-        for (i = 0; i < list.length; i++) if (list[i].time) return true;
-      }
-    }
-    return false;
   }
 
   /* ------------------------------------------------------------- supabase */
@@ -785,7 +785,6 @@
     /* 이 유아의 차량·방향(등원/하원) 전용 사진·상세위치가 있으면 우선, 없으면 공통 */
     var info = resolveStop(shownStop || stopName, busId, period);
     var time = entry && entry.time ? entry.time : '';
-    var school = schoolEntry(list);
     var escort = state.config.escorts[busId] || {};
     var phone = digits(escort.phone);
 
@@ -793,15 +792,8 @@
 
     html += '<div class="time-wrap">';
     html += '<span class="time' + (time ? '' : ' is-tbd') + '">' + (time ? esc(time) : '시간 미정') + '</span>';
-    if (time) html += '<span class="time-unit">출발</span>';
+    if (time) html += '<span class="time-unit">' + (isAm ? '탑승' : '하차') + '</span>';
     html += '</div>';
-
-    /* 시각이 아직 없는 노선도면 차량 운행 소요시간을 대신 보여 줍니다. */
-    if (!time) {
-      var meta = metaText(routeMeta(busId, period));
-      html += '<div class="route-meta">' + (meta ? esc(meta) + ' · ' : '') +
-        '정류장별 출발 시각은 확정되면 안내드립니다.</div>';
-    }
 
     html += '<div class="stop-name">' + esc(shownStop || '정류장 미지정') + '</div>';
     if (info.desc) html += '<div class="stop-desc">' + esc(info.desc) + '</div>';
@@ -822,9 +814,6 @@
       html += '<div class="call is-off">동승보호자 연락처는 원에서 안내드립니다</div>';
     }
 
-    if (isAm && school && school.time) {
-      html += '<div class="school-line">🏫 유치원 도착 <strong>' + esc(school.time) + '</strong></div>';
-    }
     if (stopName && !entry) {
       html += '<div class="school-line">등록된 노선에서 이 정류장을 찾지 못했어요. 담임선생님께 알려 주세요.</div>';
     }
@@ -841,13 +830,6 @@
     html += '</div>';
     html += rideCard(stu, 'am');
     html += rideCard(stu, 'pm');
-    var notice = (DEFAULTS && DEFAULTS.routesNotice) || '';
-    if (hasAnyTime()) {
-      html += '<p class="result-foot">표시된 시각은 각 정류장에서 차량이 출발하는 시각입니다.</p>';
-    } else {
-      html += '<p class="result-foot">' + esc(notice || '2027학년도 1차 예상 노선 기준입니다.') +
-        '<br>정류장별 출발 시각은 확정되는 대로 안내드립니다.</p>';
-    }
 
     var box = $('result');
     box.innerHTML = html;
@@ -1365,38 +1347,6 @@
     $('esc-phone').value = esc0.phone || '';
     $('route-am').innerHTML = routeRowsHTML(busId, 'am');
     $('route-pm').innerHTML = routeRowsHTML(busId, 'pm');
-    renderStopScopeUI();
-  }
-
-  /* 정류장 사진·상세위치 편집 범위 안내 */
-  function renderStopScopeUI() {
-    var sel = $('stop-scope');
-    if (sel && sel.value !== state.stopScope) sel.value = state.stopScope;
-    var hint = $('stop-scope-hint');
-    if (!hint) return;
-    var bus = getBus(state.activeBus);
-    var txt = {
-      common: '공통 — 모든 차량의 등원·하원에 같은 사진·상세위치를 씁니다. (지금까지와 같은 방식)',
-      period: '등원·하원 따로 — 등원 목록 칸은 등원용, 하원 목록 칸은 하원용으로 각각 저장됩니다.',
-      bus: bus.name + '만 — 지금 고른 ' + bus.name + '에만 따로 저장합니다. (등원·하원은 같은 값)',
-      busPeriod: bus.name + '의 등원·하원 따로 — 지금 고른 ' + bus.name + '의 등원과 하원을 각각 따로 저장합니다.'
-    };
-    hint.textContent = (txt[state.stopScope] || '') +
-      ' 더 좁은 범위의 전용 설정이 이미 있으면 그 값이 먼저 보입니다. 비워 두거나 공통과 같게 두면 전용 설정을 지우고 공통 값을 씁니다.';
-  }
-
-  function scopeTagHTML(vkey, rec, hasOwn, eff) {
-    if (!vkey) {
-      var n = variantCount(rec);
-      return '<span class="scope-tag is-common">공통' + (n ? ' · 전용 설정 ' + n + '개 있음(전용 우선)' : '') + '</span>';
-    }
-    var fromTxt = '';
-    if (!hasOwn) {
-      var src = (eff && (eff.descFrom || eff.photoFrom)) || 'common';
-      fromTxt = (src === 'common') ? ' · 공통 값 사용 중' : (' · ' + scopeLabelOf(src) + ' 값 사용 중');
-    }
-    return '<span class="scope-tag' + (hasOwn ? ' is-own' : '') + '">' + esc(scopeLabelOf(vkey)) +
-      (hasOwn ? ' 전용' : fromTxt) + '</span>';
   }
 
   function routeRowsHTML(busId, period) {
@@ -1412,27 +1362,28 @@
         return;
       }
       var nm = e.stop || '';
-      var vkey = nm ? scopeVkeyNow(period) : '';
       var rec = nm ? stopInfo(nm) : null;
-      var eff = nm ? resolveForScope(nm, state.stopScope, busId, period) : { desc: '', photo: '' };
-      var own = (vkey && rec) ? ownVariant(rec, vkey) : null;
-      var ownDesc = vkey ? !!(own && own.desc) : !!(rec && rec.desc);
-      var ownPhoto = vkey ? !!(own && own.photo) : !!(rec && rec.photo);
-      var hasOwn = !!(ownDesc || ownPhoto);
+      var eff = nm ? resolveStop(nm, busId, period) : { desc: '', photo: '' };
+      /* 따로 설정된 줄에만 작은 배지와 [공통으로 되돌리기]를 보여 줍니다 */
+      var gov = (nm && rec) ? governingKey(nm, busId, period) : '';
+      var govV = gov && rec ? ownVariant(rec, gov) : null;
+      var hasOwnPhoto = !!(gov && govV && govV.photo);
       html += '<div class="stop-row" data-period="' + period + '" data-i="' + i + '">' +
         '<div class="stop-row-main">' +
         '<input class="input time-in" type="text" inputmode="numeric" maxlength="5" data-f="time" value="' + esc(e.time || '') + '" placeholder="08:00">' +
         '<input class="input stop-title" type="text" data-f="stop" value="' + esc(e.stop) + '" placeholder="정류장 이름">' +
         '</div>' +
-        (nm ? '<div class="stop-scope-line">' + scopeTagHTML(vkey, rec, hasOwn, eff) + '</div>' : '') +
+        (gov ? '<div class="stop-scope-line">' +
+          '<span class="scope-tag is-own">' + esc(scopeLabelOf(gov)) + '만 따로</span>' +
+          '<button class="scope-reset" type="button" data-act="clearvariant">공통으로 되돌리기</button>' +
+          '</div>' : '') +
         '<div class="stop-sub">' +
         '<input class="input stop-desc-in" type="text" data-f="desc" value="' + esc(eff.desc || '') + '" placeholder="상세 위치 (예: 202동 인근 버스정류장)">' +
         '</div>' +
         '<div class="stop-tools">' +
         (eff.photo ? '<img class="stop-thumb" src="' + esc(eff.photo) + '" alt="">' : '') +
         '<button class="btn photo-btn" type="button" data-act="photo">사진 ' + (eff.photo ? '변경' : '추가') + '</button>' +
-        (ownPhoto ? '<button class="btn photo-btn" type="button" data-act="delphoto">' + (vkey ? '전용 사진 지우기' : '사진 삭제') + '</button>' : '') +
-        (vkey && hasOwn ? '<button class="btn photo-btn" type="button" data-act="clearvariant">전용 설정 지우기</button>' : '') +
+        (hasOwnPhoto ? '<button class="btn photo-btn" type="button" data-act="delphoto">사진 지우기</button>' : '') +
         '<button class="btn photo-btn" type="button" data-act="del">정류장 삭제</button>' +
         '</div></div>';
     });
@@ -1450,8 +1401,6 @@
     }
 
     var beforeRoutes = clone(state.config.routes);
-    var descSeen = {};   /* 정류장명 -> { prev: 원래 설명, values: [목록별 입력값] } (공통 범위) */
-    var descRows = [];    /* 범위별 편집용: { name, period, value } */
 
     ['am', 'pm'].forEach(function (period) {
       var rows = $('route-' + period).querySelectorAll('.stop-row');
@@ -1467,7 +1416,6 @@
       Array.prototype.forEach.call(rows, function (row) {
         var timeEl = row.querySelector('[data-f="time"]');
         var stopEl = row.querySelector('[data-f="stop"]');
-        var descEl = row.querySelector('[data-f="desc"]');
         if (!stopEl) {
           var note = row.querySelector('.school-note');
           var t = note ? note.textContent.replace('🏫', '').trim() : '유치원 도착';
@@ -1476,12 +1424,6 @@
         }
         var name = stopEl.value.trim();
         if (!name) return;
-        if (descEl) {
-          var dv = descEl.value.trim();
-          if (!descSeen[name]) descSeen[name] = { prev: peekStopDesc(name), values: [] };
-          descSeen[name].values.push(dv);
-          descRows.push({ name: name, period: period, value: dv });
-        }
         var entry = { stop: name, time: timeEl ? normalizeTime(timeEl.value) : '' };
         var prev = prevOf(name);
         if (prev && prev.pax === 0 && firstHhmm(prev.time) === entry.time) entry.pax = 0;
@@ -1491,47 +1433,7 @@
       state.config.routes[busId][period] = arr;
     });
 
-    if (state.stopScope === 'common') {
-      /* 공통 범위: 같은 정류장이 등원·하원 목록에 두 번 나올 때 한쪽 칸만 고쳤으면 고친 값을 씁니다.
-         (예전에는 뒤에 읽은 하원 칸의 옛 값이 늘 덮어써서 수정이 되돌아갔습니다) */
-      Object.keys(descSeen).forEach(function (name) {
-        var rec = descSeen[name], changed = [], seenC = {}, i, v;
-        for (i = 0; i < rec.values.length; i++) {
-          v = rec.values[i];
-          if (v !== rec.prev && !seenC[v]) { seenC[v] = 1; changed.push(v); }
-        }
-        var finalV = rec.values[rec.values.length - 1];
-        if (changed.length === 1) finalV = changed[0];
-        stopInfo(name).desc = finalV;
-      });
-    } else {
-      /* 등원·하원 / 차량별 / 차량+등하원 전용 범위에 저장 */
-      var vSeen = {};   /* vkey -> name -> { prev, values } */
-      descRows.forEach(function (r) {
-        var vkey = variantKeyFor(state.stopScope, busId, r.period);
-        if (!vkey) return;
-        var q = parseVariantKey(vkey);
-        var prev = resolveStop(r.name, q.busId || null, q.period || null).desc;
-        if (!vSeen[vkey]) vSeen[vkey] = {};
-        if (!vSeen[vkey][r.name]) vSeen[vkey][r.name] = { prev: prev, values: [] };
-        vSeen[vkey][r.name].values.push(r.value);
-      });
-      Object.keys(vSeen).forEach(function (vkey) {
-        Object.keys(vSeen[vkey]).forEach(function (name) {
-          var rec0 = vSeen[vkey][name], changed = [], seenC = {}, i, v;
-          for (i = 0; i < rec0.values.length; i++) {
-            v = rec0.values[i];
-            if (v !== rec0.prev && !seenC[v]) { seenC[v] = 1; changed.push(v); }
-          }
-          var finalV = rec0.values[rec0.values.length - 1];
-          if (changed.length === 1) finalV = changed[0];
-          var sinfo = stopInfo(name);
-          /* 공통과 같거나 비어 있으면 전용 설정을 지우고 공통 값을 따르게 합니다 */
-          if (!finalV || finalV === (sinfo.desc || '')) clearVariantField(sinfo, vkey, 'desc');
-          else setVariantField(sinfo, vkey, 'desc', finalV);
-        });
-      });
-    }
+    /* 상세위치 편집은 stop-desc-in 의 change(적용 범위 선택 모달)에서 바로 반영합니다. */
 
     /* 정류장 이름이 바뀌었으면 사진·상세위치를 새 이름으로 옮기고 옛 이름 → 새 이름 별칭을 남깁니다 */
     var rn = findStopRenames(beforeRoutes, state.config.routes);
@@ -1539,7 +1441,130 @@
     return rn;
   }
 
+  /* 정류장 줄의 사진·상세위치 수정을 적용합니다.
+     이미 따로 설정된 줄이면 그 범위를 바로 갱신하고,
+     공통 줄이면 다른 노선·방향과 함께 쓰는 정류장일 때만 적용 범위를 물어봐요. */
+  function applyStopEdit(rowEl, field, value) {
+    var stopEl = rowEl.querySelector('[data-f="stop"]');
+    var nm = stopEl ? stopEl.value.trim() : '';
+    if (!nm) return;
+    collectRoutesFromDOM();
+    applyStopEditResolved(rowEl, field, value, nm);
+  }
+
+  function applyStopEditResolved(rowEl, field, value, nm) {
+    var period = rowEl.getAttribute('data-period');
+    var busId = state.activeBus;
+    var gov = governingKey(nm, busId, period);
+    if (gov) { writeStopField(nm, gov, field, value); renderRoutes(); return; }
+    var keys = scopeKeysFor(nm, busId, period);
+    if (keys.length <= 1) { writeStopField(nm, '', field, value); renderRoutes(); return; }
+    openScopePrompt({ type: field, name: nm, busId: busId, period: period, value: value });
+  }
+
+  /* 상세 위치 칸을 고친 뒤(change) 다른 칸을 누르거나 저장할 때 불립니다. */
+  function onDescChange(rowEl) {
+    if (state.scopePrompt) return;
+    var period = rowEl.getAttribute('data-period');
+    var busId = state.activeBus;
+    var stopEl = rowEl.querySelector('[data-f="stop"]');
+    var descEl = rowEl.querySelector('[data-f="desc"]');
+    if (!stopEl || !descEl) return;
+    var nm = stopEl.value.trim();
+    if (!nm) return;
+    collectRoutesFromDOM();
+    var dv = descEl.value.trim();
+    if (dv === (resolveStop(nm, busId, period).desc || '')) return;
+    applyStopEditResolved(rowEl, 'desc', dv, nm);
+  }
+
+  /* 아직 change 가 안 걸린 상세 위치 칸(저장을 바로 누른 경우)을 마저 반영합니다.
+     공유 정류장이면 모달을 띄우고 false 를 돌려줍니다. */
+  function commitPendingDescEdits() {
+    var busId = state.activeBus, items = [], i;
+    ['am', 'pm'].forEach(function (period) {
+      var box = $('route-' + period);
+      if (!box) return;
+      Array.prototype.forEach.call(box.querySelectorAll('.stop-row'), function (row) {
+        var stopEl = row.querySelector('[data-f="stop"]');
+        var descEl = row.querySelector('[data-f="desc"]');
+        if (!stopEl || !descEl) return;
+        var nm = stopEl.value.trim();
+        if (!nm) return;
+        var dv = descEl.value.trim();
+        if (dv === (resolveStop(nm, busId, period).desc || '')) return;
+        items.push({ row: row, period: period, name: nm, value: dv });
+      });
+    });
+    for (i = 0; i < items.length; i++) {
+      var it = items[i];
+      var gov = governingKey(it.name, busId, it.period);
+      if (gov) { applyStopDesc(it.name, gov, it.value); continue; }
+      var keys = scopeKeysFor(it.name, busId, it.period);
+      if (keys.length <= 1) { applyStopDesc(it.name, '', it.value); continue; }
+      openScopePrompt({ type: 'desc', name: it.name, busId: busId, period: it.period, value: it.value });
+      return false;
+    }
+    return true;
+  }
+
+  /* ---------------- 공유 정류장 적용 범위 선택 모달 ---------------- */
+  function scopeOptionLabel(key) {
+    return key ? (scopeLabelOf(key) + '만 따로') : '모두 똑같이 바꾸기';
+  }
+  function scopeOptionNote(key, busId, period) {
+    var bus = getBus(busId), p = periodKo(period);
+    if (!key) return '이 정류장을 쓰는 모든 노선에 같은 내용으로 바뀌어요';
+    if (key === period) return '모든 차량의 ' + p + '에만 바뀌어요';
+    if (key === busId) return bus.name + '의 등원·하원에 함께 바뀌어요';
+    return bus.name + ' ' + p + ', 이 줄에만 바뀌어요';
+  }
+  function openScopePrompt(opts) {
+    var modal = $('scope-modal');
+    if (!modal) return;
+    state.scopePrompt = opts;
+    $('scope-title').textContent = '“' + opts.name + '” 정류장은 다른 노선에서도 함께 써요. 어디에 적용할까요?';
+    if (opts.type === 'photo') {
+      $('scope-detail').textContent = opts.value ? '올린 사진을 어디에 적용할지 골라 주세요.' : '사진을 어느 범위에서 지울지 골라 주세요.';
+    } else {
+      $('scope-detail').textContent = '상세 위치: “' + (opts.value || '') + '”';
+    }
+    var pv = $('scope-photo');
+    if (pv) {
+      if (opts.type === 'photo' && opts.value) { pv.src = opts.value; pv.hidden = false; }
+      else { pv.removeAttribute('src'); pv.hidden = true; }
+    }
+    var keys = scopeKeysFor(opts.name, opts.busId, opts.period);
+    var html = '';
+    keys.forEach(function (key) {
+      html += '<button type="button" class="scope-opt' + (key ? '' : ' is-common') + '" data-scope-key="' + esc(key) + '">' +
+        '<span class="scope-opt-label">' + esc(scopeOptionLabel(key)) + '</span>' +
+        '<span class="scope-opt-note">' + esc(scopeOptionNote(key, opts.busId, opts.period)) + '</span>' +
+        '</button>';
+    });
+    $('scope-options').innerHTML = html;
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function closeScopePrompt(apply) {
+    if (!state.scopePrompt) return;
+    state.scopePrompt = null;
+    $('scope-modal').hidden = true;
+    if (!apply) renderRoutes();   /* 취소: 방금 고친 칸을 원래 값으로 되돌립니다 */
+  }
+  function chooseScope(key) {
+    var opts = state.scopePrompt;
+    if (!opts) return;
+    state.scopePrompt = null;
+    $('scope-modal').hidden = true;
+    writeStopField(opts.name, key, opts.type, opts.value);
+    renderRoutes();
+  }
+
   function saveRoutes() {
+    if (state.scopePrompt) return;
+    collectRoutesFromDOM();
+    if (!commitPendingDescEdits()) return;
     var rn = collectRoutesFromDOM();
     var msg = $('route-msg');
     Store.saveConfig(state.pin, state.config).then(function () {
@@ -1586,17 +1611,10 @@
       if (!file) return;
       compressImage(file, function (dataUrl) {
         if (!dataUrl) { window.alert('사진을 읽지 못했어요. 다른 사진으로 시도해 주세요.'); return; }
-        var idx = parseInt(rowEl.getAttribute('data-i'), 10);
-        var period = rowEl.getAttribute('data-period');
         var stopInput = rowEl.querySelector('[data-f="stop"]');
         var stopName = stopInput ? stopInput.value.trim() : '';
         if (!stopName) { window.alert('정류장 이름을 먼저 입력해 주세요.'); return; }
-        /* 지금 고른 범위(공통 / 등원·하원 / 차량별 / 차량+등하원)에 사진을 저장합니다. */
-        setStopPhoto(stopName, scopeVkeyNow(period), dataUrl);
-        // 입력 중이던 다른 칸(시각·설명)도 잃지 않도록 먼저 모은 뒤 다시 그립니다.
-        collectRoutesFromDOM();
-        renderRoutes();
-        void idx;
+        applyStopEdit(rowEl, 'photo', dataUrl);
       });
     };
     input.click();
@@ -2403,6 +2421,7 @@
     $('route-seed').addEventListener('click', function () { seedDefaultConfig(true); });
 
     $('bus-chips').addEventListener('click', function (e) {
+      if (state.scopePrompt) return;
       var t = e.target;
       while (t && t !== this && !(t.getAttribute && t.getAttribute('data-bus'))) t = t.parentNode;
       if (!t || t === this) return;
@@ -2429,9 +2448,14 @@
           var nm = stopInput ? stopInput.value.trim() : '';
           if (nm) {
             collectRoutesFromDOM();
-            var vkey = scopeVkeyNow(period);
-            if (vkey) clearVariantField(stopInfo(nm), vkey, 'photo');
-            else stopInfo(nm).photo = '';
+            var gov = governingKey(nm, state.activeBus, period);
+            if (gov) {
+              clearVariantField(stopInfo(nm), gov, 'photo');
+            } else {
+              if (stopUseKeys(nm).length > 1 &&
+                  !window.confirm('이 정류장 사진을 공통에서 지울까요?\n따로 설정한 차량·방향 사진은 그대로 남아요.')) return;
+              stopInfo(nm).photo = '';
+            }
             renderRoutes();
           }
           return;
@@ -2439,10 +2463,10 @@
         if (act === 'clearvariant') {
           var stopInput2 = row.querySelector('[data-f="stop"]');
           var nm2 = stopInput2 ? stopInput2.value.trim() : '';
-          var vkey2 = scopeVkeyNow(period);
-          if (nm2 && vkey2) {
+          if (nm2) {
             collectRoutesFromDOM();
-            deleteVariant(stopInfo(nm2), vkey2);
+            var gov2 = governingKey(nm2, state.activeBus, period);
+            if (gov2) deleteVariant(stopInfo(nm2), gov2);
             renderRoutes();
           }
           return;
@@ -2456,13 +2480,27 @@
           $('route-' + period).innerHTML = routeRowsHTML(state.activeBus, period);
         }
       });
+      /* 상세 위치 칸을 고치고 다른 곳을 누르면(change) 바로 반영하거나 적용 범위를 물어봐요 */
+      $('route-' + period).addEventListener('change', function (e) {
+        var t = e.target;
+        if (!t || !t.getAttribute || t.getAttribute('data-f') !== 'desc') return;
+        var row = t;
+        while (row && row !== this && !(row.getAttribute && row.getAttribute('data-i') !== null)) row = row.parentNode;
+        if (!row || row === this) return;
+        onDescChange(row);
+      });
     });
 
-    if ($('stop-scope')) {
-      $('stop-scope').addEventListener('change', function () {
-        collectRoutesFromDOM();
-        state.stopScope = this.value || 'common';
-        renderRoutes();
+    if ($('scope-options')) {
+      $('scope-options').addEventListener('click', function (e) {
+        var t = e.target;
+        while (t && t !== this && !(t.getAttribute && t.getAttribute('data-scope-key') !== null)) t = t.parentNode;
+        if (!t || t === this) return;
+        chooseScope(t.getAttribute('data-scope-key') || '');
+      });
+      $('scope-cancel').addEventListener('click', function () { closeScopePrompt(false); });
+      $('scope-modal').addEventListener('click', function (e) {
+        if (e.target && e.target.getAttribute && e.target.getAttribute('data-scope-cancel')) closeScopePrompt(false);
       });
     }
 
@@ -2513,7 +2551,8 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
-      if (!$('photo-modal').hidden) closePhoto();
+      if ($('scope-modal') && !$('scope-modal').hidden) closeScopePrompt(false);
+      else if (!$('photo-modal').hidden) closePhoto();
       else if (!$('admin').hidden) closeAdmin();
     });
   }
