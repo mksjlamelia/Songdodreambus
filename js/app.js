@@ -1603,15 +1603,18 @@
     reader.onload = function () {
       var img = new Image();
       img.onload = function () {
-        var maxW = 640;
+        var maxW = 1200;
         var scale = Math.min(1, maxW / img.width);
         var w = Math.round(img.width * scale);
         var h = Math.round(img.height * scale);
         var canvas = document.createElement('canvas');
         canvas.width = w; canvas.height = h;
         var ctx = canvas.getContext('2d');
+        /* 화질 우선: 축소할 때 고품질 보간을 쓰고 JPEG 85%로 저장합니다. */
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, w, h);
-        try { cb(canvas.toDataURL('image/jpeg', 0.72)); }
+        try { cb(canvas.toDataURL('image/jpeg', 0.85)); }
         catch (e) { cb(null); }
       };
       img.onerror = function () { cb(null); };
