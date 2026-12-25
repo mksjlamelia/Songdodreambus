@@ -789,7 +789,7 @@
       html += '<div class="individual-box"><span class="emoji" aria-hidden="true">🚶</span>' +
         '<span class="individual-label">' + esc(walkLabel) + '</span></div>';
       html += '<div class="school-line">' + label +
-        '은 차량을 타지 않습니다. 정확한 시간은 담임선생님께 확인해 주세요.</div>';
+        '은 차량을 타지 않습니다.</div>';
       html += '</article>';
       return html;
     }
