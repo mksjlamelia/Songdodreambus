@@ -21,5 +21,5 @@ window.BUS_CONFIG = {
   /* 오프라인 등으로 내장 엑셀 라이브러리를 못 읽을 때만 쓰는 예비 주소 */
   xlsxCdn: 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js',
 
-  appVersion: '2026-12-25 (통학차량 탑승안내 시스템 · 노선 엑셀 사진 일괄 업로드)'
+  appVersion: '20261225e (통학차량 탑승안내 시스템 · 데이터 초기화 3종)'
 };

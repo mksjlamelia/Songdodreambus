@@ -545,6 +545,46 @@ select.input {
   .scope-opt-note { color: #A9B7C8; }
   .scope-reset { color: #8FB8FF; }
 }
+
+/* ---------- 데이터 초기화 (되돌릴 수 없음) ---------- */
+.btn-danger { background: #FDECEA; border-color: #F1BFB9; color: #B3261E; }
+.btn-danger:disabled { opacity: 0.45; }
+.danger-box {
+  padding: 12px 12px 6px;
+  border: 1.5px solid #F3C9C4;
+  border-radius: 14px;
+  background: #FFF8F7;
+}
+.danger-box .btn-block { min-height: 48px; margin-top: 2px; }
+.danger-lead { margin: 0 0 10px; color: #8C3B34; }
+.danger-note { margin: 6px 2px 12px; }
+.reset-modal {
+  position: fixed; left: 0; top: 0; right: 0; bottom: 0; z-index: 130;
+  display: flex; align-items: center; justify-content: center;
+  padding: 18px calc(16px + env(safe-area-inset-right, 0px)) calc(18px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px));
+}
+.reset-backdrop { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: rgba(10, 18, 30, 0.6); }
+.reset-dialog {
+  position: relative; width: 100%; max-width: 430px; max-height: 88vh; overflow-y: auto;
+  background: #fff; border-radius: 18px; padding: 20px 16px 14px;
+  box-shadow: var(--shadow-lift);
+}
+.reset-title { margin: 0 0 6px; font-size: 16.5px; font-weight: 800; line-height: 1.45; color: #B3261E; }
+.reset-detail { margin: 0 0 6px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); line-height: 1.5; }
+.reset-keep { margin: 0 0 12px; font-size: 13px; font-weight: 700; color: var(--ink-3); line-height: 1.5; }
+.reset-dialog .field { display: block; margin: 0 0 4px; }
+.reset-dialog .field-label { display: block; margin: 0 0 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.reset-dialog .btn-row { margin: 12px 0 0; }
+@media (prefers-color-scheme: dark) {
+  .btn-danger { background: #3A1F1D; border-color: #6B3531; color: #FF9C93; }
+  .danger-box { background: #2A1D1C; border-color: #5A302C; }
+  .danger-lead { color: #F0A69E; }
+  .reset-dialog { background: #1E2733; }
+  .reset-title { color: #FF9C93; }
+  .reset-detail { color: #C7D2E0; }
+  .reset-keep { color: #A9B7C8; }
+  .reset-dialog .field-label { color: #C7D2E0; }
+}
 .school-note { font-size: 12.5px; font-weight: 700; color: var(--ink-3); }
 
 /* ---------- 푸터 ---------- */

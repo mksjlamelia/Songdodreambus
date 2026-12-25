@@ -131,6 +131,7 @@
     if (!savedStops || typeof savedStops !== 'object') return out;
     for (k in savedStops) {
       if (!Object.prototype.hasOwnProperty.call(savedStops, k)) continue;
+      if (k === '#cleared' || k === '#renames') continue;   /* 예약 키 */
       var sv = savedStops[k];
       if (!sv || typeof sv !== 'object') continue;
       var bv = out[k];
@@ -166,7 +167,9 @@
     var out = clone(base);
     if (!saved || typeof saved !== 'object') return out;
     if (saved.routes && Object.keys(saved.routes).length) out.routes = saved.routes;
-    if (saved.stops) out.stops = mergeStops(out.stops || {}, saved.stops, !!preferBaseStops);
+    if (saved.stops && saved.stops['#cleared']) {
+      out.stops = mergeStops({}, saved.stops, !!preferBaseStops);
+    } else if (saved.stops) out.stops = mergeStops(out.stops || {}, saved.stops, !!preferBaseStops);
     if (saved.buses && saved.buses.length === 8) out.buses = saved.buses;
     return out;
   }

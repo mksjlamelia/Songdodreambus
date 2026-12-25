@@ -39,7 +39,9 @@
     photoUndo: null,
     photoBusy: false,
     scopePrompt: null,  /* 공유 정류장 적용 범위 선택 모달에서 기다리는 수정 내용 */
-    stuFilter: 'all'   /* 유아 명단 필터: all | none(미조회) | done(조회 완료) */
+    stuFilter: 'all',  /* 유아 명단 필터: all | none(미조회) | done(조회 완료) */
+    resetKind: null,   /* 초기화 확인 모달에서 기다리는 대상: students | routes | all */
+    resetBusy: false   /* 초기화 실행 중에는 모달을 닫거나 다시 실행하지 않음 */
   };
 
   /* ---------------------------------------------------------------- util */
@@ -76,6 +78,9 @@
      stops 의 예약 키(#renames)에 함께 저장해 두고, 학부모 명단·지도 좌표 등
      옛 이름이 남아 있는 곳에서도 새 정류장을 찾는 데 씁니다. */
   var RENAME_KEY = '#renames';
+  /* 노선·사진을 의도적으로 비운 상태 표시. stops 에 이 표시가 있으면
+     앱의 기본 노선(data.js)의 정류장 사진·상세위치를 다시 채우지 않습니다. */
+  var CLEARED_KEY = '#cleared';
   function hasOwn(o, k) { return !!o && Object.prototype.hasOwnProperty.call(o, k); }
   function renameMap() {
     var st = state.config && state.config.stops;
@@ -224,9 +229,11 @@
       if (!saved.updated_at || !fileNewer) out.routes = saved.routes;
     }
     if (saved.stops) {
+      /* 관리자가 노선·사진을 비운 저장본이면 기본 정류장(사진·상세위치)을 다시 채우지 않습니다 */
+      if (hasOwn(saved.stops, CLEARED_KEY)) out.stops = {};
       for (var k in saved.stops) {
         if (!Object.prototype.hasOwnProperty.call(saved.stops, k)) continue;
-        if (k === RENAME_KEY) { out.stops[k] = saved.stops[k]; continue; }
+        if (k === RENAME_KEY || k === CLEARED_KEY) { out.stops[k] = saved.stops[k]; continue; }
         var sv = saved.stops[k];
         if (!sv || typeof sv !== 'object') continue;
         out.stops[k] = mergeStopEntry(out.stops[k], sv, fileNewer);
@@ -305,7 +312,7 @@
     if (hasOwn(state.config.stops, name)) return name;
     var n = stopNorm(name);
     for (k in state.config.stops) {
-      if (k === RENAME_KEY) continue;
+      if (k === RENAME_KEY || k === CLEARED_KEY) continue;
       if (hasOwn(state.config.stops, k) && stopNorm(k) === n) return k;
     }
     return name;
@@ -881,6 +888,8 @@
     }
   }
   function closeAdmin() {
+    if (state.resetBusy) return;
+    if ($('reset-modal') && !$('reset-modal').hidden) closeResetPrompt();
     $('admin').hidden = true;
     document.body.style.overflow = '';
   }
@@ -1753,7 +1762,7 @@
       if (!fromKey) {
         var nf = norm(r.from);
         for (k in st) {
-          if (k === RENAME_KEY || !hasOwn(st, k)) continue;
+          if (k === RENAME_KEY || k === CLEARED_KEY || !hasOwn(st, k)) continue;
           if (norm(k) === nf) { fromKey = k; break; }
         }
       }
@@ -2495,6 +2504,240 @@
     reader.readAsText(file);
   }
 
+  /* ---- 데이터 초기화 (되돌릴 수 없음) ----
+     세 가지 모두 확인 모달에서 '초기화'를 정확히 입력해야 실행 버튼이 열립니다. */
+  var RESET_WORD = '초기화';
+
+  function resetKindInfo(kind) {
+    if (kind === 'students') {
+      return {
+        title: '유아 명단만 전체 삭제',
+        detail: '등록된 유아 명단과 학부모 조회 기록(조회 횟수·마지막 조회 시각)을 모두 삭제합니다.',
+        keep: '노선·정류장 사진·동승보호자 연락처는 그대로 유지됩니다.',
+        action: '유아 명단 삭제'
+      };
+    }
+    if (kind === 'routes') {
+      return {
+        title: '노선·정류장 사진만 비우기',
+        detail: '8대 차량의 등원·하원 노선, 동승보호자 이름·연락처, 정류장 사진과 상세 위치를 모두 비웁니다.',
+        keep: '유아 명단은 그대로 유지됩니다.',
+        action: '노선·사진 비우기'
+      };
+    }
+    return {
+      title: '시스템 전체 초기화',
+      detail: '유아 명단과 조회 기록, 8대 차량의 노선·동승보호자 정보·정류장 사진·상세 위치를 모두 비웁니다.',
+      keep: '이 작업은 되돌릴 수 없습니다.',
+      action: '전체 초기화'
+    };
+  }
+
+  function showResetMsg(text, kind) {
+    var el = $('reset-modal-msg');
+    if (!el) return;
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
+  }
+
+  function showResetStatus(text, kind) {
+    var el = $('reset-status');
+    if (!el) return;
+    el.hidden = !text;
+    el.className = 'msg' + (kind === 'err' ? ' err' : kind === 'ok' ? ' ok' : '');
+    el.textContent = text || '';
+  }
+
+  /* 확인 입력값이 정확히 '초기화'일 때만 실행 버튼을 연다 */
+  function syncResetConfirm() {
+    var btn = $('reset-confirm');
+    if (!btn || state.resetBusy) return;
+    var v = $('reset-input') ? $('reset-input').value.trim() : '';
+    btn.disabled = !(state.resetKind && v === RESET_WORD);
+  }
+
+  function openResetPrompt(kind) {
+    if (state.resetBusy) return;
+    var info = resetKindInfo(kind);
+    state.resetKind = kind;
+    $('reset-title').textContent = info.title;
+    $('reset-detail').textContent = info.detail;
+    $('reset-keep').textContent = info.keep;
+    $('reset-input').value = '';
+    $('reset-confirm').textContent = info.action;
+    $('reset-confirm').disabled = true;
+    showResetMsg('');
+    $('reset-modal').hidden = false;
+    document.body.style.overflow = 'hidden';
+    try { $('reset-input').focus(); } catch (e) {}
+  }
+
+  function closeResetPrompt() {
+    if (state.resetBusy) return;
+    state.resetKind = null;
+    $('reset-modal').hidden = true;
+    $('reset-input').value = '';
+    showResetMsg('');
+  }
+
+  /* 유아 명단과 조회 기록을 모두 삭제 (노선·사진·연락처는 유지) */
+  function clearStudentsNow(onProgress) {
+    if (state.mode === 'demo') {
+      var n = (state.students || []).length;
+      state.students = [];
+      state.lastStudent = null;
+      writeLS(LS.students, []);
+      renderStudents();
+      return Promise.resolve({ count: n });
+    }
+    return Store.listStudents(state.pin).then(function (list) {
+      list = list || [];
+      var total = list.length;
+      if (!total) {
+        state.students = [];
+        renderStudents();
+        return { count: 0 };
+      }
+      var pos = 0, done = 0, active = 0, firstErr = null, settled = false;
+      return new Promise(function (resolve, reject) {
+        function finishOk() {
+          if (settled) return;
+          settled = true;
+          state.students = [];
+          state.lastStudent = null;
+          renderStudents();
+          resolve({ count: done });
+        }
+        function launch() {
+          if (settled || firstErr) return;
+          while (active < 5 && pos < total) {
+            (function (s) {
+              active++;
+              Store.deleteStudent(state.pin, s.id).then(function () {
+                active--;
+                done++;
+                if (onProgress) onProgress(done, total);
+                if (pos >= total && active === 0) finishOk();
+                else launch();
+              }).catch(function (err) {
+                active--;
+                if (!firstErr) firstErr = err;
+                if (active === 0 && !settled) {
+                  settled = true;
+                  loadStudents();
+                  reject({ error: firstErr, deleted: done, total: total });
+                }
+              });
+            })(list[pos++]);
+          }
+        }
+        launch();
+      });
+    });
+  }
+
+  /* 노선·동승보호자·정류장 사진·상세위치를 비운 빈 설정.
+     DB에 config 가 비어 보이면 maybeSeedConfig()가 기본 노선을 다시 자동 저장하므로,
+     8대 차량 틀과 '비움' 표시(#cleared)가 든 빈 구조를 저장해 빈 상태를 유지합니다. */
+  function clearedConfig() {
+    var routes = {}, stops = {}, escorts = {};
+    var buses = (state.config && state.config.buses) || (DEFAULTS && DEFAULTS.buses) || [];
+    buses.forEach(function (b) { routes[b.id] = { am: [], pm: [] }; });
+    stops[CLEARED_KEY] = { desc: '', photo: '' };
+    return {
+      school: (DEFAULTS && DEFAULTS.school) || (state.config && state.config.school) || '',
+      routesUpdatedAt: new Date().toISOString(),
+      routesNotice: '',
+      buses: clone(buses),
+      routes: routes,
+      stops: stops,
+      escorts: escorts
+    };
+  }
+
+  /* 노선·정류장 사진만 비우기 (유아 명단은 유지) */
+  function clearRoutesNow() {
+    var snapshot = clone(state.config);
+    var cleared = clearedConfig();
+    return Store.saveConfig(state.pin, cleared).then(function () {
+      state.config = mergeConfig(DEFAULTS, cleared);
+      state.remoteConfigEmpty = false;
+      state.routePreview = null;
+      state.photoUndo = null;
+      if ($('route-xlsx-preview')) { $('route-xlsx-preview').hidden = true; $('route-xlsx-preview').innerHTML = ''; }
+      updateSeedBox();
+      renderBusChips();
+      renderRoutes();
+      return { ok: true };
+    }).catch(function (err) {
+      state.config = snapshot;
+      renderBusChips();
+      renderRoutes();
+      throw err;
+    });
+  }
+
+  function runConfirmedReset() {
+    var kind = state.resetKind;
+    if (!kind || state.resetBusy) return;
+    var typed = $('reset-input') ? $('reset-input').value.trim() : '';
+    if (typed !== RESET_WORD) { syncResetConfirm(); return; }
+
+    state.resetBusy = true;
+    var btn = $('reset-confirm');
+    var cancelBtn = $('reset-cancel');
+    btn.disabled = true;
+    btn.textContent = '초기화하는 중…';
+    if (cancelBtn) cancelBtn.disabled = true;
+    showResetMsg('');
+    showResetStatus('');
+
+    function onProgress(done, total) {
+      showResetMsg('유아 명단을 삭제하는 중… (' + done + '/' + total + ')', '');
+    }
+
+    var job;
+    if (kind === 'students') {
+      job = clearStudentsNow(onProgress).then(function (r) { return { students: r.count }; });
+    } else if (kind === 'routes') {
+      job = clearRoutesNow().then(function () { return {}; });
+    } else {
+      job = clearStudentsNow(onProgress).then(function (r) {
+        return clearRoutesNow().then(function () { return { students: r.count }; });
+      });
+    }
+
+    job.then(function (res) {
+      state.resetBusy = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+      state.resetKind = null;
+      $('reset-modal').hidden = true;
+      $('reset-input').value = '';
+      var text;
+      if (kind === 'students') {
+        text = '유아 명단 ' + (res.students || 0) + '명과 학부모 조회 기록을 모두 삭제했어요. 노선·정류장 사진·동승보호자 연락처는 그대로입니다.';
+      } else if (kind === 'routes') {
+        text = '노선·정류장 사진·동승보호자 정보를 모두 비웠어요. 새 노선 엑셀을 올리거나 차량·노선에서 다시 입력해 저장하면 바로 반영됩니다.';
+      } else {
+        text = '시스템 전체 초기화를 마쳤어요. 유아 명단 ' + (res.students || 0) + '명과 노선·사진·연락처를 모두 비웠습니다.';
+      }
+      showResetStatus(text, 'ok');
+    }).catch(function (err) {
+      state.resetBusy = false;
+      if (cancelBtn) cancelBtn.disabled = false;
+      var info = resetKindInfo(kind);
+      btn.textContent = info.action;
+      if (err && typeof err === 'object' && err.deleted != null) {
+        showResetMsg('유아 명단을 모두 삭제하지 못했어요. ' + err.total + '명 중 ' + err.deleted + '명만 삭제했어요. ' + friendlyError(err.error), 'err');
+        showResetStatus('유아 명단 삭제가 중간에 멈췄어요(' + err.deleted + '명 삭제됨). 잠시 후 다시 시도해 주세요.', 'err');
+      } else {
+        showResetMsg('초기화하지 못했어요. ' + friendlyError(err), 'err');
+      }
+      syncResetConfirm();
+    });
+  }
+
   function setNewPin() {
     var v = $('pin-new').value.trim();
     var msg = $('pin-msg');
@@ -2738,6 +2981,20 @@
 
     $('btn-ping').addEventListener('click', pingSupabase);
     $('btn-export').addEventListener('click', exportJSON);
+
+    /* 데이터 초기화 3종 + 확인 모달 */
+    $('btn-reset-students').addEventListener('click', function () { openResetPrompt('students'); });
+    $('btn-reset-routes').addEventListener('click', function () { openResetPrompt('routes'); });
+    $('btn-reset-all').addEventListener('click', function () { openResetPrompt('all'); });
+    $('reset-input').addEventListener('input', syncResetConfirm);
+    $('reset-input').addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); if (!$('reset-confirm').disabled) runConfirmedReset(); }
+    });
+    $('reset-confirm').addEventListener('click', runConfirmedReset);
+    $('reset-cancel').addEventListener('click', closeResetPrompt);
+    $('reset-modal').addEventListener('click', function (e) {
+      if (e.target && e.target.getAttribute && e.target.getAttribute('data-reset-cancel')) closeResetPrompt();
+    });
     $('file-import').addEventListener('change', function () {
       var f = this.files && this.files[0];
       if (f) importJSON(f);
@@ -2752,7 +3009,8 @@
 
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
-      if ($('scope-modal') && !$('scope-modal').hidden) closeScopePrompt(false);
+      if ($('reset-modal') && !$('reset-modal').hidden) closeResetPrompt();
+      else if ($('scope-modal') && !$('scope-modal').hidden) closeScopePrompt(false);
       else if (!$('photo-modal').hidden) closePhoto();
       else if (!$('admin').hidden) closeAdmin();
     });
